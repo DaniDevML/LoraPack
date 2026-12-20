@@ -1,0 +1,7 @@
+/target
+# local datasets, held-out test copies, logs, scratch outputs
+/data
+# trained base models and compressed outputs (large, machine-specific training data)
+*.ncb
+*.ncz
+Cargo.lock.bak

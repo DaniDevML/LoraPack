@@ -1,0 +1,22 @@
+file                 raw    gzip-9   bzip2-9     xz-9e   zstd-19 zstd+dict  lorapack  check
+01.py              45448     10306      9730      9660      9819      8949      6937     ok   (compress 31.9s, decompress 0.54s)
+02.py              24598      4791      4579      4596      4567      3986      3258     ok   (compress 18.7s, decompress 0.29s)
+03.js              69245     14460     13692     13436     13602     12152     10400     ok   (compress 48.7s, decompress 0.75s)
+04.html            54531      7521      6443      5908      6293      4423      4322     ok   (compress 40.1s, decompress 0.64s)
+05.xml             20221      2698      2716      2568      2607      2204      1711     ok   (compress 16.4s, decompress 0.26s)
+06.h               28767      6079      5726      5532      5737      5024      4006     ok   (compress 23.6s, decompress 0.33s)
+07.js              59097     14854     14084     14056     14228     12922     11635     ok   (compress 41.9s, decompress 0.67s)
+08.h               19617      5578      5405      5432      5383      4643      3784     ok   (compress 14.6s, decompress 0.24s)
+09.xml             71711      6870      6077      6400      6342      5558      4374     ok   (compress 54.9s, decompress 0.74s)
+10.json            47782      2500      2561      2384      2213      1971      1685     ok   (compress 34.2s, decompress 0.52s)
+11.txt             51543     13732     12791     13012     13076     12635     10544     ok   (compress 37.5s, decompress 0.57s)
+12.html            22928      4534      4690      4360      4367      2926      2904     ok   (compress 18.1s, decompress 0.27s)
+13.json            28806      8936      8291      8584      8591      8193      6987     ok   (compress 22.9s, decompress 0.37s)
+14.txt             22223      6233      5417      5796      5987      5337      4098     ok   (compress 16.8s, decompress 0.27s)
+15.md              21874      6313      6132      6164      6089      5308      4293     ok   (compress 17.9s, decompress 0.27s)
+16.cs              25762      8975      8419      8608      8645      8576      9015     ok   (compress 21.6s, decompress 0.33s)
+17.pm              28569      8946      8460      8592      8590      7198      5974     ok   (compress 20.5s, decompress 0.33s)
+18.csv             61732     19292     17624     16672     15785     15708     14032     ok   (compress 56.5s, decompress 0.62s)
+99_ourcode.rs      56379     15745     14410     14732     14878     14262     12092     ok   (compress 44.9s, decompress 0.61s)
+TOTAL             760833    168363    157247    156492    156799    141975    122051
+roundtrip failures: 0
