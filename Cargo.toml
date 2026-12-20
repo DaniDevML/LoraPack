@@ -2,6 +2,9 @@
 name = "lorapack"
 version = "0.1.0"
 edition = "2021"
+license = "GPL-3.0-or-later"
+authors = ["Daniel Rotkopf"]
+description = "Lossless compression with a shared neural base model and per-file LoRA adapters"
 
 [dependencies]
 

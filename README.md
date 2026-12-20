@@ -150,7 +150,12 @@ This is a research prototype.
 
 ## License
 
-No license has been chosen yet, so by default all rights are reserved.
+Copyright (C) 2026 Daniel Rotkopf.
+
+Lorapack is free software, released under the [GNU General Public License v3.0 or later](LICENSE). You can
+redistribute it and/or modify it under the terms of that license. It is distributed in the hope that it will be
+useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
+PURPOSE.
 
 ## Author
 
