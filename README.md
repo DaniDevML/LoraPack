@@ -61,7 +61,7 @@ that the base model has barely seen (9,015 bytes vs. 8,419 for bzip2). Full per-
 - Design choices were made while looking at this same 19-file set (there is no separate validation set), so the
   results are likely somewhat optimistic.
 
-The accompanying paper discusses these points in detail: [`paper/paper.md`](paper/paper.md).
+The accompanying paper discusses these points in detail: [`paper/paper.pdf`](paper/paper.pdf).
 
 ## How it works
 
@@ -136,7 +136,7 @@ It compares against gzip, bzip2, xz and zstd (and a zstd dictionary if you pass 
 | `src/train.rs` | Multi-threaded Adam training for the base model and the adapters |
 | `src/math.rs` | Deterministic numeric kernels |
 | `bench/` | Benchmark script and the raw results behind the table above |
-| `paper/paper.md` | Write-up in research-paper form |
+| `paper/` | The paper: `paper.pdf` (built from `paper.html` by `build_pdf.ps1`) |
 
 ## Limitations and status
 
