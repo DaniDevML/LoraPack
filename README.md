@@ -136,7 +136,7 @@ It compares against gzip, bzip2, xz and zstd (and a zstd dictionary if you pass 
 | `src/train.rs` | Multi-threaded Adam training for the base model and the adapters |
 | `src/math.rs` | Deterministic numeric kernels |
 | `bench/` | Benchmark script and the raw results behind the table above |
-| `paper/` | The paper: `paper.pdf` (built from `paper.html` by `build_pdf.ps1`) |
+| `paper/` | The paper: `paper.pdf`, built from `paper.tex` (IEEE two-column LaTeX) by `build_pdf.ps1` |
 
 ## Limitations and status
 
