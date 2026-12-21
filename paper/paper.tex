@@ -6,6 +6,7 @@
 \usepackage[utf8]{inputenc}
 \usepackage{amsmath,amssymb}
 \usepackage{booktabs}
+\usepackage{longtable}
 \usepackage{graphicx}
 \usepackage[table]{xcolor}
 \usepackage{tikz}
@@ -29,20 +30,20 @@ Code: \url{https://github.com/DaniDevML/LoraPack}}}
 \maketitle
 
 \begin{abstract}
-Neural lossless compressors predict each byte of a file with a learned model and encode it with an arithmetic coder.
-We study a variant in which sender and receiver share a general-purpose \emph{base model}, and the sender, before transmitting a file,
-briefly \emph{overfits low-rank adapters (LoRA)} to that file and sends the quantized adapters together with the arithmetic-coded payload.
-The adapters are an explicit cost: they help only when the bits they save in the payload exceed the bits needed to describe them, so the sender
-searches over adapter configurations, including ``no adapters,'' and keeps the smallest output.
-We implement the system from scratch in Rust, including a hand-derived backward pass, a deterministic floating-point inference path, and a
-64-bit range coder. The base model is a 543k-parameter MLP that mixes the previous 12 bytes with 13 adaptive history predictors (hashed
-contexts and a match model) that learn from the data as it is coded. On 19 held-out text-like files (761\,KB), the base model alone
-produces output 25.8\% smaller than \tool{gzip -9} and 20.2\% smaller than \tool{xz -9e}; with per-file adapters, 27.5\% and 22.0\% smaller.
-Against \tool{zstd -19} with a dictionary trained on the same corpus, the margin is 14.0\%. The contribution of the per-file adapters,
-however, is small: 2.3\% over the base model on the whole set, of which about 80\% comes from a single out-of-distribution file. We report this
-negative result together with the engineering needed to make the approach bit-exact, and we discuss threats to validity, including that the
-shared base model's size is not charged to the output and that the system was developed while observing the test set. Decoding runs at roughly
-80--100\,KB/s on one CPU core. We make no claim of state-of-the-art performance.
+Neural lossless compressors predict each byte with a learned model and encode it with an arithmetic coder. We study a variant in which
+sender and receiver share a general-purpose \emph{base model}, and the sender may additionally \emph{overfit low-rank adapters (LoRA)} to the
+file being sent and transmit them with the payload. Adapters are an explicit cost, so the sender searches over adapter configurations,
+including none, and keeps the smallest output. The system is implemented from scratch in Rust (hand-derived backward pass, bit-exact CPU
+inference, 64-bit range coder), with GPU training through CUDA. The base model is an MLP that mixes the previous 12 bytes with 13 adaptive history
+predictors. It is trained on 220\,MB of public data (Wikipedia from enwik8, C4 web text and CodeParrot Python code) and evaluated on strictly
+disjoint test data: held-out parts of those datasets and the Canterbury, Calgary and Silesia benchmark corpora, which it never saw. Every design
+decision was made on a separate validation split, and the test set was evaluated once. On held-out data from the training distribution the output is 22--25\%
+smaller than the best baseline, including zstd with a 2.17\,MB dictionary trained on the same data, and 28--39\% smaller than \tool{xz -9e}. On the benchmark corpora
+the picture splits by data type: on 23 text-like files it is 11\% smaller in total than the best baseline and smallest on 20 of them, but on 14 binary files it is
+23\% larger and smallest on none. Per-file adapters add at most 0.33\% on in-distribution data and nothing on small files, but 0.4--52\% on files unlike
+the training data, which turns a base model merely on par with \tool{xz} there into one clearly better than every baseline on text; on binary
+data they cut a base-model output larger than the input by 65\%, still 23\% above \tool{xz}. Decoding runs at about 82\,KB/s on one CPU core. The shared model (5.27\,MB)
+is not charged to the output, no context-mixing compressor was run, and all figures are single runs.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -50,6 +51,7 @@ lossless compression, neural compression, arithmetic coding, low-rank adaptation
 \end{IEEEkeywords}
 
 %% ------------------------------------------------------------------
+
 \section{Introduction}
 
 Any probabilistic model of byte sequences yields a lossless compressor: encode each byte with an arithmetic coder using the model's
@@ -58,27 +60,27 @@ models, from the context-mixing PAQ family~\cite{mahoney} to recurrent and atten
 with or better than dictionary-based tools such as DEFLATE~\cite{deflate} and LZMA, at the price of much slower coding. Recent work has also
 emphasised that large language models are strong general-purpose compressors~\cite{deletang}.
 
-A feature of this setup that is easy to misunderstand is the role of model accuracy. Reconstruction is exactly lossless \emph{regardless of how
-good the model is}, because the decoder reproduces the encoder's probabilities and the arithmetic code is uniquely decodable. A poor model
-produces a longer output; it does not produce a wrong one. There is consequently no need to arrange for the model to be ``accurate enough'' to
-decode correctly, nor to pad the input. What matters is the cross-entropy, and the exactness of the encoder's and decoder's arithmetic
-(Section~\ref{sec:det}).
+Reconstruction is exactly lossless \emph{regardless of how good the model is}, because the decoder reproduces the encoder's probabilities and
+the arithmetic code is uniquely decodable. A poor model produces a longer output, not a wrong one. What matters is the cross-entropy, and the
+exactness of the encoder's and decoder's arithmetic (Section~\ref{sec:det}).
 
 If the cross-entropy on \emph{one particular file} determines its compressed size, a natural idea is to make the model fit that file as well as
 possible. Fitting a model to a single instance and transmitting its parameters is the premise of implicit-neural-representation compression for
-images~\cite{coin}, and adapting a sequence model to the data it is currently predicting is the premise of dynamic evaluation~\cite{krause}. The
-cost of the idea is equally clear: the parameters must be transmitted, so the relevant quantity is the \emph{description length of the adaptation}
-plus the payload.
+images~\cite{coin}, and adapting a sequence model to the data it is predicting is the premise of dynamic evaluation~\cite{krause}. The cost is
+equally clear: the parameters must be transmitted, so the relevant quantity is the \emph{description length of the adaptation} plus the payload.
 
 We ask a narrow, empirical question: \textbf{if a sender may overfit low-rank adapters~\cite{lora} to a file on top of a shared base model, and
-must pay for those adapters in the compressed file, how much does it help?} To answer it we built a complete compressor, measured it against
-standard tools on held-out data, and report the results, including where it fails.
+must pay for them in the compressed file, how much does it help?} A first version of this work answered it on files drawn from the author's own
+computer, with design decisions taken while looking at the test set. That is not a trustworthy measurement. This version redoes the study
+with public datasets, fixed splits and a one-shot test.
 
-\textbf{Contributions.} (i) A complete, from-scratch Rust implementation of a base-model-plus-LoRA lossless compressor, including training,
-adapter quantization, and a deterministic inference path. (ii) An evaluation on 19 held-out files and one 778\,KB file, with round-trip
-verification of every output and comparison against gzip, bzip2, xz, zstd, and zstd with a trained dictionary. (iii) A candid account of what
-per-file adaptation contributes (little, on this data) and of the main threats to validity. We do not claim that the approach is novel in its
-parts; Section~\ref{sec:related} places it relative to prior work.
+\textbf{Contributions.} (i) A complete from-scratch Rust implementation of a base-model-plus-LoRA lossless compressor, with GPU training and
+deterministic CPU coding. (ii) A reproducible evaluation protocol on public data: training on enwik8, C4 and CodeParrot; validation on held-out parts
+of the same; a one-shot test on held-out parts and on three standard benchmark corpora that share no data with training; a contamination
+check; comparison against gzip, bzip2, xz, zstd (including dictionaries trained on the same training data) and Brotli; every output round-trip
+verified. (iii) Ablations on the validation split of the adaptive predictors, of model width and training length, and of training-set size.
+(iv) An account of what per-file adaptation contributes, which is little in distribution but large on text unlike the training data, and of where the model fails, which is on binary data.
+We do not claim novelty of the parts; Section~\ref{sec:related} places the work relative to prior art.
 
 \begin{figure*}[!t]
 \centering
@@ -139,7 +141,6 @@ ideas, not a new principle.
 \textbf{Low-rank adaptation.} LoRA~\cite{lora} parameterizes a weight update as the product of two low-rank matrices, which makes the update
 compact; this is our main reason for choosing it.
 
-%% ------------------------------------------------------------------
 \section{Method}
 
 \subsection{Coding and cost model}
@@ -162,12 +163,26 @@ LZMA~\cite{martin}; it was verified on randomized symbol streams (unit test) and
 The predictor is a multilayer perceptron over \emph{input slots}, each of which looks up a 16-dimensional embedding: 12 \textbf{context slots}
 (the previous 12 bytes; a start-of-file token pads the beginning), 13 \textbf{predictor slots} (the byte proposed by each adaptive predictor, or
 ``none''), and 13 \textbf{confidence slots} (a bucketed confidence for each predictor). The 38 embeddings are concatenated (608 inputs) and passed
-through two ReLU layers of 384 units and a 256-way output layer. In addition, each predictor adds a learned scalar bias to the logit of the byte
-it proposes, indexed by its confidence bucket. The base model has 543,128 parameters (2.17\,MB in \tool{f32}).
+through two ReLU layers of $H$ units and a 256-way output layer. In addition, each predictor adds a learned scalar bias to the logit of the byte
+it proposes, indexed by its confidence bucket. With $H=768$, the configuration used for the results, the base model has 1{,}318{,}040 parameters
+(5.27\,MB in \tool{f32}).
 
 \textbf{Training.} The base model is trained with Adam~\cite{adam} (cosine learning-rate decay to 5\%, initial rate $3\times10^{-3}$, batch 512,
-20{,}000 steps, samples drawn uniformly with replacement) on a corpus of 1{,}802 files totalling 46.0\,MB (Section~\ref{sec:data}). Gradients are
-computed by a hand-derived backward pass, validated against finite differences in unit tests.
+100{,}000 steps, samples drawn uniformly with replacement) on the 220\,MB training split (Section~\ref{sec:data}). Training documents are the
+natural files or random pieces of long documents, 4\,KB to 1\,MB, and the adaptive predictors restart at the start of each, as they do when
+coding a file. Gradients come from a hand-derived backward pass, validated against finite differences (Rust unit tests, and on the GPU
+implementation; Section~\ref{sec:gpu}).
+
+\subsection{Training on a GPU, coding on the CPU}\label{sec:gpu}
+Training is data-parallel arithmetic and runs on a GPU: a Numba/CUDA implementation of the same model (\tool{tools/gpu\_train.py}) reads the
+predictor features exported by the Rust code, so both trainers see identical inputs. Its gradients agree with central finite differences on every
+parameter group, and trained with the original configuration (543k parameters, 20{,}000 steps) it reaches the same validation loss as the CPU
+trainer (1.853 vs.\ 1.852 bits/byte) in 3 instead of 16 minutes. The GPU trainer is what made 100{,}000-step runs and wider models affordable.
+
+\emph{Coding is deliberately not done on the GPU.} The decoder must reproduce the encoder's probabilities exactly, which the fixed-order CPU
+arithmetic of Section~\ref{sec:det} guarantees and GPU floating point (different devices, drivers, kernel selection, reduction orders) does not.
+Decoding is also strictly one byte at a time, a batch of one, for which a model this small is faster on the CPU than any kernel-launch sequence.
+Weights trained on the GPU are saved in the format the Rust code loads, and all reported sizes come from the CPU coder.
 
 \textbf{Efficient inference.} With the base frozen, the first layer is a sum of precomputed table rows (one per input slot). Layers two and three
 are computed column-wise, skipping zero ReLU activations. Matrix kernels use an AVX2 path when available.
@@ -186,11 +201,13 @@ knows from the header.
 \subsection{Low-rank adapters and their search}
 For a layer with weights $W$ and input $x$, the adapted output is $Wx + B(Ax)$ with $A\in\mathbb{R}^{r\times d_\mathrm{in}}$ and
 $B\in\mathbb{R}^{d_\mathrm{out}\times r}$. $A$ is initialised uniformly in $\pm 1/\sqrt{d_\mathrm{in}}$ and $B$ at zero. Adapters may be attached
-to any subset of the three dense layers. Only the adapters are trained (Adam, cosine decay, learning rate $5\times10^{-3}$, batch 128, 15 epochs
-over the file in our benchmark). A rank-2 adapter on all three layers has 4{,}800 parameters; on the output layer only, 1{,}280.
+to any subset of the three dense layers. Only the adapters are trained (Adam, cosine decay, learning rate $5\times10^{-3}$). A rank-1 adapter on
+all three layers has 3{,}936 parameters; on the output layer only, 1{,}024.
 
-The encoder searches over rank $\in\{1,2\}$, layer subset $\in\{\text{output only, all three}\}$ and quantization width $\in\{4,5,6\}$ bits, plus
-the base-only candidate, and keeps the smallest result.
+The search space depends on the file size, a rule fixed on the validation split (Section~\ref{sec:valsel}). Files below 200\,KB try
+rank $\in\{1,2\}$, layers $\in\{$output only, all three$\}$ and 4, 5 or 6 bits (15 epochs, batch 128); files of 200--600\,KB the same with 10 epochs
+and batch 256; larger files rank 1 on all three layers (10 epochs, batch 256). The base-only candidate is always included, and the smallest
+result wins.
 
 \subsection{Quantization and file format}
 Each adapter tensor is quantized symmetrically and uniformly with a per-tensor scale (stored as \tool{f32}). The quantized integers are
@@ -206,253 +223,304 @@ single-threaded, and (v) keep all predictor state in integers. We verified that 
 used in training and that every benchmark file round-trips. \textbf{We have not tested decoding on a machine different from the one that
 encoded}, so cross-machine exactness is by construction, not by experiment.
 
+
 %% ------------------------------------------------------------------
 \section{Experimental Setup}
 
 \subsection{Hardware and software}
-Intel Core i7-8700 (6 cores, 12 threads), 32\,GB RAM, Windows 10, Rust 1.100.1. Baselines: gzip 1.13, bzip2 1.0.8, xz 5.6.4, zstd 1.5.7, run at
-their strongest standard settings (\tool{gzip -9}, \tool{bzip2 -9}, \tool{xz -9e}, \tool{zstd -19 --ultra}).
+Intel Core i7-8700 (6 cores, 12 threads), 32\,GB RAM, NVIDIA GeForce GTX 1060 6\,GB (training only), Windows 10, Rust 1.100.1, Python 3.11 with
+Numba. Baselines: gzip 1.13, bzip2 1.0.8, xz 5.6.4, zstd 1.5.7 and Brotli 1.1.0, at their strongest standard settings (\tool{gzip -9},
+\tool{bzip2 -9}, \tool{xz -9e}, \tool{zstd -19 -{}-ultra}, \tool{brotli -q 11 -w 24}).
 
 \subsection{Data}\label{sec:data}
-\textbf{Training corpus.} Text-like files found on the author's computer (Python and JavaScript sources, C/C++ headers, XML, HTML, Perl modules,
-Markdown, JSON, CSS, CSV, shell scripts and plain text), 3--300\,KB each, sampled at random subject to per-type size quotas, with files
-byte-identical (MD5) to any test file removed. The byte budget truncated the corpus to the first 1{,}802 files, 46{,}000{,}000 bytes.
+\textbf{No data from the author's machine is used.} Everything is downloaded by \tool{bench/prepare\_data.py} from the public sources below;
+download sizes and SHA-256 are recorded, and the enwik8 MD5 matches the published value.
 
-\textbf{Test set.} Nineteen files not in the training set: 18 sampled at random from the same population (15--90\,KB each, at most two per file
-extension), plus a concatenation of the project's own Rust sources at an earlier stage (56\,KB), a language absent from the training corpus. They
-comprise Python (2), JavaScript (2), HTML (2), XML (2), C headers (2), JSON (2), plain text (2), Markdown, Perl, CSV and Rust, and one file,
-\tool{16.cs}, with a misleading extension: it is Czech-language text in a single-byte, non-UTF-8 encoding that we did not identify. The total is
-760{,}833 bytes. A separate 778{,}112-byte minified JavaScript file serves as a ``large file'' test.
+\begin{table}[!t]
+\centering
+\caption{Data splits. A split never shares a file or byte range with another.}
+\label{tab:data}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}llrr@{}}
+\toprule
+Split & Source & Files & Bytes \\
+\midrule
+Train & enwik8, bytes 0--90\,M (Wikipedia XML)   & 355 & 90.0\,M \\
+      & C4 \texttt{en} train, shard 0 (web text)   & 1{,}616 & 65.0\,M \\
+      & CodeParrot-clean train (Python)             & 6{,}351 & 65.0\,M \\
+\midrule
+Validation & enwik8, bytes 90--95\,M              & 5 & 5.0\,M \\
+      & C4 \texttt{en} validation                  & 30 & 1.07\,M \\
+      & CodeParrot-clean valid                      & 43 & 0.46\,M \\
+\midrule
+Test  & enwik8, bytes 95--100\,M                  & 5 & 5.0\,M \\
+      & C4 \texttt{en} validation (other docs)      & 20 & 0.75\,M \\
+      & CodeParrot-clean valid (other files)        & 22 & 0.24\,M \\
+      & Canterbury corpus~\cite{canterbury}        & 11 & 2.81\,M \\
+      & Calgary corpus~\cite{calgary} (14 files)    & 14 & 3.14\,M \\
+      & Silesia corpus~\cite{silesia}, first 1\,MiB of each file & 12 & 12.6\,M \\
+\bottomrule
+\end{tabular}
+\end{table}
 
-\textbf{Provenance caveat.} The files were drawn from software installed on the author's computer and cannot be redistributed; the exact
-benchmark is therefore not reproducible by others. The scripts in the repository run on any directory.
+Table~\ref{tab:data} lists the splits. The enwik8 split is the standard 90\,M/5\,M/5\,M one~\cite{mahoney_ltcb}. C4~\cite{c4} and
+CodeParrot-clean~\cite{codeparrot} come with official train and validation splits; prefixes of the first shards were downloaded, and the
+official validation data is divided into our validation and test parts by document. Canterbury, Calgary and Silesia are classic compression
+benchmarks, used \emph{only} for testing; the Calgary archive contains 18 files and we use the usual 14. The Canterbury archive was fetched from
+the Internet Archive's copy of the corpus site, which was unreachable, and each member's size was checked against the published value.
+In-distribution test files are individual Python files (2--300\,KB), groups of C4 documents (about 32\,KB) and 1\,MB pieces of enwik8. Training documents are
+pieces of those datasets of 4\,KB--1\,MB.
+
+One CodeParrot training file was removed because Windows Defender flagged it as unwanted software and blocked reading it.
+Training data is therefore 220{,}054{,}598 bytes in 8{,}322 files.
+
+\textbf{Contamination check.} Exact-duplicate removal is not enough: forks and vendored copies make near-duplicates. For every validation and test file
+we measured the fraction of its 32-byte windows that occur anywhere in the training data (exact match,
+\tool{examples/overlap.rs}). The benchmark corpora overlap by less than 0.2\% (Table~\ref{tab:overlap}), which is the natural level for text of the
+same language. Among the CodeParrot files, three test files and seven validation files shared more than 20\% of their windows with training
+files (up to 84\%); they were moved out before any model was evaluated. The rule looks only at overlap, never at compressor performance. The
+remaining overlap in the in-distribution suites (5--6\% for enwik8 and Python) is boilerplate such as repeated wiki markup and licence headers;
+we kept it, since removing it would remove exactly the redundancy a shared model is supposed to exploit, but it does mean those suites favour
+shared-prior methods (the zstd dictionary included).
+
+\begin{table}[!t]
+\centering
+\caption{Share of 32-byte windows of each evaluation suite that occur in the training data (after removing near-duplicate files).}
+\label{tab:overlap}
+\footnotesize
+\begin{tabular}{@{}lrlr@{}}
+\toprule
+Test suite & Overlap & Validation suite & Overlap \\
+\midrule
+enwik8 & 5.51\% & enwik8 & 5.40\% \\
+C4 web & 0.55\% & C4 web & 0.83\% \\
+Python & 5.38\% & Python & 5.62\% \\
+Canterbury & 0.07\% & & \\
+Calgary & 0.18\% & & \\
+Silesia (1\,MiB) & 0.08\% & & \\
+\bottomrule
+\end{tabular}
+\end{table}
 
 \subsection{Protocol}
-Each file was compressed, decompressed, and compared byte-for-byte with the original; any mismatch would be recorded as a failure (none occurred).
-Reported figures are single runs. Training uses fixed seeds; we did not repeat training with different seeds and therefore cannot report variance.
+\textbf{Validation versus test.} The architecture family, model width, training length and the adapter-search settings were chosen on the validation
+split (Section~\ref{sec:valsel}). The test split was then evaluated once, with the model and settings frozen (model SHA-256 recorded in the
+repository). The one exception to ``never looked at'' is a smoke test of the benchmark script on the Canterbury corpus, run with an intermediate
+model (base-only, 384 hidden units) to check that the script works. No decision was based on it; the final model was chosen on validation data.
+Each file was compressed, decompressed and compared byte-for-byte; any mismatch would be a failure (none occurred). All reported figures are single
+runs; we did not repeat training with different seeds and cannot report variance.
 
-\subsection{Baselines and fairness}
-The \LP{} base model (2.17\,MB, trained on 46\,MB) is a prior available to both parties and is \textbf{not charged} to the compressed size. gzip,
-bzip2, xz and plain zstd have no comparable prior. To provide a baseline that also uses a shared prior, we trained a zstd dictionary on the same
-training files (\tool{zstd --train}). The trainer produced a 473\,KB dictionary, about one fifth the size of our base model, so this baseline is
-also not size-matched.
+\textbf{Baselines and fairness.} The base model (5.27\,MB) is a prior available to both parties and is \textbf{not charged} to the compressed size.
+gzip, bzip2, xz, plain zstd and Brotli (which ships a built-in dictionary of web text) have different or no priors. To include baselines with a
+shared prior trained on \emph{the same data}, we trained two zstd dictionaries on the full training split (\tool{zstd -{}-train-fastcover}): the
+default 110\,KB (``zstd+d'') and one of 2.17\,MB, as large as the Lorapack model's 2.17\,MB predecessor but still smaller than it (``zstd+D'').
+
 
 %% ------------------------------------------------------------------
 \section{Results}
 
 \subsection{Main comparison}
+Table~\ref{tab:main} gives bits per byte of every compressor on every test suite (total compressed bytes $\times 8$ / total raw bytes; lower is better).
+
+\begin{table*}[!t]
+\centering
+\caption{Bits per byte on the held-out test suites (lower is better; best per row in bold). ``LP base'' is Lorapack without adapters, ``LP +LoRA'' the best
+candidate of the adapter search (which includes the base-only candidate). zstd+d / zstd+D: zstd with a 110\,KB / 2.17\,MB dictionary trained on the training split.}
+\label{tab:main}
+\small
+\input{generated/tab_main.tex}
+\end{table*}
+
+\textbf{In-distribution suites.} On the three suites drawn from the training distribution Lorapack is the smallest on every file (47 of 47). Compared with the
+strongest baseline on each suite (zstd with the 2.17\,MB dictionary), its output is 24.9\% smaller on the 5\,MB enwik8 test split (1.673 bits per byte),
+22.2\% smaller on the C4 web files and 22.1\% smaller on the Python files; compared with \tool{xz -9e}, 28.1\%, 37.7\% and 38.7\% smaller. These suites favour any
+shared-prior method, as the dictionary baselines show (zstd+D is 7--21\% below plain zstd here), and they share some boilerplate with the training data (Table~\ref{tab:overlap}).
+
+\textbf{Benchmark corpora, never seen.} On Canterbury and Calgary the total output is 6.5\% and 6.6\% smaller than the best baseline (Brotli, in both) and smallest on 8 of 11 and
+8 of 14 files; on the 1\,MiB Silesia files it is 14.1\% \emph{larger} than the best baseline (bzip2) and smallest on 4 of 12. (\tool{ptt5} and \tool{pic} are the same file, counted in
+both corpora.) The totals mix two kinds of data, and the split in Table~\ref{tab:split} is the clearer result. On the 23 text-like files (literature, technical
+documents, source code, markup, a chemical database, a dictionary) Lorapack is 10.9\% smaller than the best baseline in total (16.5\% smaller than \tool{xz}) and smaller than
+every baseline on 20 of them. On the 14 binary files (executables, images, a spreadsheet, a database, a PDF, seismic and star-catalogue data) it is 22.8\% larger than the best baseline in
+total and never the smallest; the model was trained on text and code only. (The split by data type was made after seeing the results, from the corpus documentation, and is a
+description rather than a tested hypothesis.)
 
 \begin{table}[!t]
 \centering
-\caption{Total compressed size over the 19 test files (761\,KB). Lower is better.}
-\label{tab:main}
-\small
-\begin{tabular}{@{}lrrr@{}}
-\toprule
-Compressor & Bytes & Ratio$^{a}$ & vs.\ gzip \\
-\midrule
-gzip -9                         & 168,363 & 5.41 & --- \\
-bzip2 -9                        & 157,247 & 5.70 & $-6.6\%$ \\
-xz -9e                          & 156,492 & 5.81 & $-7.0\%$ \\
-zstd -19 -{}-ultra                & 156,799 & 5.85 & $-6.9\%$ \\
-zstd -19 + dictionary (473\,KB) & 141,975 & 6.77 & $-15.7\%$ \\
-\midrule
-\LP{}, base only                & 124,895 & 7.93 & $-25.8\%$ \\
-\LP{}, base + LoRA              & \textbf{122,051} & \textbf{7.97} & $\mathbf{-27.5\%}$ \\
-\bottomrule
-\end{tabular}\\[2pt]
-{\footnotesize $^{a}$ Mean over files of (original size / compressed size).}
+\caption{Bits per byte on the Canterbury, Calgary and Silesia files, split by data type (best per row in bold). ``LP base'' on binary data is larger than the
+input; the adapter search (``LP +LoRA'') is what keeps the output below the raw size.}
+\label{tab:split}
+\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+\input{generated/tab_split.tex}
 \end{table}
-
-Relative to the strongest baseline (zstd with dictionary), the full system is 14.0\% smaller in total; relative to \tool{xz -9e}, 22.0\%. \LP{} is
-the smallest on 18 of 19 files (Appendix~A; Fig.~\ref{fig:rel}). Fig.~\ref{fig:totals} shows the totals.
 
 \begin{figure}[!t]
 \centering
 \begin{tikzpicture}
 \begin{axis}[
-  xbar, width=0.97\columnwidth, height=5.6cm, bar width=7pt,
-  xmin=0, xmax=215000, scaled x ticks=false, xtick={0,50000,100000,150000}, xticklabels={0,50k,100k,150k},
-  xlabel={total compressed bytes (lower is better)},
-  ytick={1,...,7}, y dir=reverse, ymin=0.4, ymax=7.6,
-  yticklabels={gzip -9,bzip2 -9,xz -9e,zstd -19,zstd + dict,Lorapack base,Lorapack + LoRA},
-  y tick label style={font=\scriptsize}, x tick label style={font=\scriptsize}, xlabel style={font=\scriptsize},
-  nodes near coords, nodes near coords align={horizontal},
-  every node near coord/.append style={font=\tiny, /pgf/number format/.cd, fixed, precision=0, 1000 sep={\mbox{,}}},
-  axis x line*=bottom, axis y line*=left]
-\addplot[bar shift=0pt, fill=black!25] coordinates {(168363,1) (157247,2) (156492,3) (156799,4)};
-\addplot[bar shift=0pt, fill=black!50] coordinates {(141975,5)};
-\addplot[bar shift=0pt, fill=black!80] coordinates {(124895,6) (122051,7)};
+  width=0.99\columnwidth, height=5.4cm, ymode=log, ymin=0.7, ymax=1.8,
+  xmin=0.4, xmax=6.6, xtick={1,...,6}, xticklabels={enwik8,web,python,Cant.,Calg.,Silesia},
+  ylabel={Lorapack / best baseline}, ytick={0.8,1,1.25,1.6}, yticklabels={0.8,1,1.25,1.6},
+  tick label style={font=\scriptsize}, label style={font=\scriptsize}, axis x line*=bottom, axis y line*=left,
+  ymajorgrids, major grid style={black!12}]
+\input{generated/fig_ratio.tex}
+\draw[dashed] (axis cs:0.4,1) -- (axis cs:6.6,1);
 \end{axis}
 \end{tikzpicture}
-\caption{Total compressed size of the 19 test files (761\,KB), in bytes. The shared base model is not charged to \LP{}.}
-\label{fig:totals}
+\caption{Per-file size of Lorapack relative to the smallest of the seven baselines, one dot per test file (log scale). Below the dashed line Lorapack
+wins; above it, a baseline is smaller. The dots above the line in the three corpus columns are, almost without exception, binary files.}
+\label{fig:ratio}
 \end{figure}
 
-\subsection{The contribution of per-file adapters}
-Selecting the best adapter configuration per file reduces the total from 124,895 to 122,051 bytes ($-2{,}844$ bytes, $-2.3\%$). Adapters were
-selected for 7 of the 19 files; for the other 12 the base model alone was smallest or tied.
-
-This aggregate hides a concentrated effect. On \tool{16.cs}, the out-of-distribution text, the base model alone is \emph{worse than every
-baseline} (11,294 bytes), and adapters reduce it by 2,279 bytes to 9,015 ($-20.2\%$), which is \textbf{about 80\% of the total gain}. Excluding
-that file, adapters reduce the remaining 18 files from 113,601 to 113,036 bytes ($-0.5\%$). Even after adaptation, \tool{16.cs} remains larger
-than the output of gzip (8,975), bzip2 (8,419), xz (8,608), zstd (8,645) and zstd with dictionary (8,576).
-
-\begin{figure*}[!t]
-\centering
-\begin{tikzpicture}
-\begin{axis}[
-  ybar, width=\textwidth, height=5.2cm, bar width=9pt,
-  ymin=0.4, ymax=1.1, ytick={0.4,0.6,0.8,1.0},
-  xtick={1,...,19}, xmin=0.4, xmax=19.6,
-  xlabel={test file (index in Appendix A)}, ylabel={\LP{} size / gzip size},
-  nodes near coords, nodes near coords align={vertical},
-  every node near coord/.append style={font=\tiny, /pgf/number format/.cd, fixed, fixed zerofill, precision=2},
-  yticklabel style={/pgf/number format/.cd, fixed, fixed zerofill, precision=1},
-  tick label style={font=\scriptsize}, label style={font=\scriptsize},
-  axis x line*=bottom, axis y line*=left, ymajorgrids, major grid style={black!12}]
-\addplot[bar shift=0pt, fill=black!70] coordinates {(1,0.673)(2,0.680)(3,0.719)(4,0.575)(5,0.634)(6,0.659)(7,0.783)(8,0.678)(9,0.637)(10,0.674)(11,0.768)(12,0.640)(13,0.782)(14,0.657)(15,0.680)(17,0.668)(18,0.727)(19,0.768)};
-\addplot[bar shift=0pt, fill=white, draw=black, thick] coordinates {(16,1.004)};
-\draw[dashed] (axis cs:0.4,1.0) -- (axis cs:19.6,1.0);
-\node[font=\scriptsize\itshape, anchor=south east] at (axis cs:19.6,1.0) {gzip -9 = 1.0};
-\end{axis}
-\end{tikzpicture}
-\caption{Per-file compressed size of \LP{} (with LoRA) as a fraction of the gzip -9 size. Bars below the dashed line are wins; the single bar above
-it is \tool{16.cs}, the out-of-distribution file, where gzip is 0.4\% smaller.}
-\label{fig:rel}
-\end{figure*}
-
-\subsection{A large file}
+\subsection{What per-file adapters add}
+Table~\ref{tab:adapters} shows the effect of the adapter search. In distribution the gain over the base model alone is small, and for small files
+it is zero: the search never chose adapters for the 42 small web and Python files, because their cost (about 250--6{,}000 bytes, depending on the
+configuration) exceeds what they save on a few kilobytes of payload. The validation split showed the same (Section~\ref{sec:valsel}). On the 1\,MB enwik8 pieces
+all five files chose adapters, for a total saving of 0.33\%.
 
 \begin{table}[!t]
 \centering
-\caption{One 778,112-byte minified JavaScript file.}
-\label{tab:large}
-\small
-\begin{tabular}{@{}lr@{}}
+\caption{Effect of the adapter search on the test suites. ``Used'': files for which the search chose adapters. ``Gain'': total saving over the base model alone. ``On used'': saving over the base model on those files only. The gains on the three benchmark corpora are dominated by binary files, for which the base-model output exceeds the input (Table~
+ef{tab:split}).}
+\label{tab:adapters}
+\footnotesize
+\input{generated/tab_adapters.tex}
+\end{table}
+
+Out of distribution the picture is different. On the 23 text-like benchmark files the search chose adapters for 19, saving 0.4--52\% per file (mean 11.9\%;
+15.9\% of the total). The base model alone is only on par with \tool{xz} there (within 1\%) and 6\% behind bzip2; with adapters the total is 10.9\% below the best baseline.
+Examples: \tool{lcet10} ($-9.2\%$), \tool{plrabn12} ($-16.0\%$), \tool{alice29} ($-8.6\%$), \tool{dickens} ($-13.2\%$), \tool{bib} ($-7.4\%$). The largest gains are on text that
+differs most from Wikipedia, web pages and Python: literary and technical prose, a bibliography, a chemical database. On the 14 binary files the base model alone
+produces 11.8\,MB for 9.8\,MB of input (it assigns very low probability to data it has never seen), and adapters reduce that by 65\%, to 4.15\,MB, still 23\% above the best baseline.
+The adapters thus turn an unfamiliar-data failure into a usable result, but they do not close the gap to compressors that need no training.
+The reason is cost versus benefit: adapter size is roughly fixed (hundreds to a few thousand bytes), while the savings scale with file length and with how far the file is from
+what the base model has seen.
+
+\subsection{Model selection on the validation split}\label{sec:valsel}
+Table~\ref{tab:val} shows the models compared on the validation split. Width and training length both help, and the model was still
+improving at 100{,}000 steps; training and decoding cost grew modestly (decode speed fell from 118 to 82\,KB/s from 384 to 768 units, since the sparse
+second and third layers skip zero activations). We chose $H=768$.
+
+\begin{table}[!t]
+\centering
+\caption{Validation bits per byte (ideal code length) by model. A is trained on the CPU, the others on the GPU; all with batch 512.}
+\label{tab:val}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}llrrrr@{}}
 \toprule
-Compressor & Bytes \\
+Model & Steps & enwik8 & Web & Python & All \\
 \midrule
-gzip -9                  & 155,508 \\
-bzip2 -9                 & 123,326 \\
-xz -9e                   & 120,844 \\
-zstd -19 -{}-ultra         & 123,866 \\
-zstd -19 + dictionary    & 121,358 \\
-\midrule
-\LP{}, base only         & 100,348 \\
-\LP{}, base + LoRA       & \textbf{96,179} \\
+$H=384$ (CPU)   & 20k  & 1.834 & 2.154 & 1.348 & 1.852 \\
+$H=384$         & 100k & 1.774 & 2.011 & 1.287 & 1.778 \\
+$H=512$         & 100k & 1.756 & 1.985 & 1.270 & 1.759 \\
+$H=768$ (final) & 100k & \textbf{1.740} & \textbf{1.960} & \textbf{1.250} & \textbf{1.741} \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-Here adapters reduce the base-model output by 4.2\%, more than on the small files, consistent with their cost being amortised over more payload.
-This is a single file, so we draw no quantitative trend from it. The full system is 38.1\% smaller than gzip and 20.4\% smaller than xz on this file.
+\textbf{Adapter search settings.} On nine small validation files (3--35\,KB) the adapter candidates were never smaller than the base-only output, for
+ranks 1, 2 and 4, output-only or all layers, and 4--6 bits: adapter streams of 220--6{,}000 bytes saved at most a few hundred bytes of payload. On a
+1\,MB validation piece of enwik8, the best of 12 candidates (rank 1, all layers, 5 bits) saved 0.22\% over base-only. This is why the large-file rule
+uses a single rank-1 configuration, which costs a quarter of the full search.
 
-\subsection{Cost of the adapters}
-Adapter size is a first-order effect on small files. Table~\ref{tab:cands} lists every candidate the encoder evaluated for \tool{16.cs} (raw log in
-the repository, \tool{bench/results/candidates\_16cs.txt}). ``Adapters'' includes the file header and tensor scales.
+\subsection{Ablations (validation split)}\label{sec:abl}
+Table~\ref{tab:abl} varies one factor of the $H=384$, 100k-step model. These were single runs measured on the validation split; the differences below
+about 0.5\% should not be over-read.
 
 \begin{table}[!t]
 \centering
-\caption{All 13 candidates for \tool{16.cs} (25,762 bytes); sizes in bytes. Layers: O = output layer only, A = all three.}
-\label{tab:cands}
-\small
-\begin{tabular}{@{}rlrrrr@{}}
+\caption{Ablations on the validation split ($H=384$, 100{,}000 steps; ideal code length without the coder's probability floor).}
+\label{tab:abl}
+\footnotesize
+\begin{tabular}{@{}p{0.68\columnwidth}r@{}}
 \toprule
-Rank & Layers & Bits & Adapters & Payload & Total \\
+Variant & Bits/byte \\
 \midrule
---- & none & --- & 0 & 11,294 & 11,294 \\
-\midrule
-1 & O & 4 & 251   & 9,585  & 9,836 \\
-1 & O & 5 & 334   & 9,891  & 10,225 \\
-1 & O & 6 & 423   & 9,172  & 9,595 \\
-\textbf{1} & \textbf{A} & \textbf{4} & \textbf{1,012} & \textbf{8,003} & \textbf{9,015} \\
-1 & A & 5 & 1,353 & 7,681  & 9,034 \\
-1 & A & 6 & 1,692 & 7,566  & 9,258 \\
-\midrule
-2 & O & 4 & 468   & 11,317 & 11,785 \\
-2 & O & 5 & 634   & 9,042  & 9,676 \\
-2 & O & 6 & 810   & 8,582  & 9,392 \\
-2 & A & 4 & 1,865 & 7,565  & 9,430 \\
-2 & A & 5 & 2,532 & 7,048  & 9,580 \\
-2 & A & 6 & 3,184 & 6,982  & 10,166 \\
+Full model & 1.781 \\
+No adaptive predictors (network sees only the 12 previous bytes) & 2.274 \\
+10\% of the training documents (24.8\,MB instead of 220\,MB) & 1.794 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-The best payload (6,982 bytes: rank 2, all layers, 6 bits) belongs to the candidate with the largest adapters, and its total is 1,151 bytes worse
-than the winner's. At 4 bits, the rank-2 output-only adapters give a payload (11,317 bytes) that is larger than the entire base-only output
-(11,294 bytes), so coarse quantization can erase the gain, and even reverse it. This is why the encoder treats adapters as a search problem rather
-than a default, and why the selected configuration varies per file.
+\begin{itemize}
+\item \textbf{The adaptive predictors carry most of the model's strength.} Removing them raises the loss by 28\% (1.781 to 2.274 bits/byte), far more than any other change we tried.
+\item \textbf{More training \emph{data} helps little at this size.} Training on 10\% of the documents costs 0.7\%; the model is limited by capacity and training length (Table~\ref{tab:val}), not by data.
+\end{itemize}
 
 \subsection{Speed}
-Decoding is sequential and was measured single-threaded: 0.24--0.75\,s for the 19--72\,KB test files and 7.6--9.0\,s for the 778\,KB file, i.e.\
-roughly 80--100\,KB/s including model loading. Compression without adapters takes about as long as decoding. Compression with the full adapter
-search took 14.6--56.5\,s per test file and 126\,s for the large file, using all 12 threads. The baselines are orders of magnitude faster; we did
-not time them.
+Decoding is sequential and was measured single-threaded on an otherwise idle machine: 82\,KB/s for the final model on text (11.9\,s for 1\,MB of enwik8, 1.8\,s for
+the 152\,KB \tool{alice29}, model loading included); unfamiliar binary data is slower because fewer ReLU activations are zero (about 54\,KB/s to encode 1\,MB of \tool{kennedy.xls}).
+Compression without adapters takes as long as decoding. Compression with the adapter search, using all 12 threads, took 70--100\,s for the 33\,KB web files and 5\,min for a
+1\,MB enwik8 piece (these suites ran alone). The benchmark-corpus suites were run three at a time to save time, so their compression times (up to 50\,min for a 0.5\,MB
+binary file) are inflated and not a measurement. Training the base model took 40 minutes on the GPU (100{,}000 steps, $H=768$). The baselines are orders of magnitude faster at coding, and we did not
+time them.
 
-\subsection{Development history (anecdotal)}
-The final system is the result of several iterations that were not run as controlled ablations. An early prototype (a 256-input MLP over the
-previous 16 bytes, with no adaptive predictors, trained for 1,500 steps on 8\,MB of text from the Rust toolchain's documentation directory, mostly
-licence texts) compressed a 44,239-byte source file to 18,854 bytes, worse than gzip (12,687) and xz (12,028). An intermediate model (6 predictors,
-256 hidden units, 15\,MB corpus, 6,000 steps) produced 134,513 bytes on the 19-file test set; the final model produced 124,895. These steps
-changed several things at once (predictor set, width, corpus size, training length); \textbf{we did not isolate which change was responsible for
-which improvement, and in particular we did not ablate the adaptive predictors.}
+\subsection{Differences from the first version of this study}
+The first version evaluated 19 files drawn from the author's computer and reported 27.5\% smaller output than \tool{gzip -9} for a model with
+543k parameters; there was no validation set and the adapters contributed 2.3\%, mostly on one out-of-distribution file. Those numbers are not comparable
+with the ones here and are superseded.
+
 
 %% ------------------------------------------------------------------
 \section{Discussion}
 
-\textbf{What the data support.} On text-like data resembling its training distribution, a small shared model that combines a neural mixer with
-adaptive history predictors compresses substantially better than general-purpose tools, even when the baseline is given a trained dictionary.
-Per-file LoRA adaptation, the original motivation, gives a measurable but small additional gain on this data, concentrated in files that differ
-from the training distribution and in larger files.
+\textbf{What the data support.} A small shared model that combines a neural mixer with adaptive history predictors compresses text and code from its training
+distribution about 22--25\% better than the strongest general-purpose baseline, even when that baseline is given a dictionary trained on the same data. It also
+transfers to text from other sources (literature, technical documents, source code, markup) once per-file adapters are used, where it is 10.9\% smaller in total than the best
+baseline. It does not transfer to binary data.
 
-\textbf{Why the adapter gain is small here.} A plausible explanation, which we did not test, is that the adaptive predictors already capture much
-of the file-specific structure at no side cost, leaving less for adapters to add than they would against a purely static base model. The ablation
-that would test this (disabling the predictors and re-measuring the adapter gain) was not run.
+\textbf{Where adapters pay.} The first version of this study, which used a base model trained on private files, found a small adapter gain concentrated in one out-of-distribution file. The
+present, more careful test confirms and sharpens that: the adapters are worth about 0.3\% in distribution and nothing on small files, but 4--21\% on most of the longer text files that differ
+from the training data, and they are what keeps the output of binary files below the input size. The effect is largest where the base model is least adequate, which is what a
+cost-benefit view of the adapters predicts: their size is fixed, their savings are not. A corollary is that a broader base model would shrink the adapters' benefit and widen the base model's:
+the training mix here is Wikipedia, web text and Python.
 
-\textbf{When adapters should pay.} Adapter cost is roughly fixed for a given configuration (hundreds to a few thousand bytes), whereas the savings
-scale with file length and with distribution shift. This predicts that adapters become more attractive on large files and on files unlike the
-training data, which agrees with the two cases we observed but rests on few observations.
+\textbf{Why the adaptive predictors matter so much.} Hiding them from the network raised the validation loss by 28\%. A plausible reading, which we did not test further, is that they supply
+what an MLP with a 12-byte window cannot see (long-range repeats, word-level context) at no side cost, and that the network learns mainly to weigh them. This also suggests why adapters
+add little in distribution: the file-specific structure is already captured by predictors that adapt to the file as it is coded.
 
-\textbf{The shared model is a real cost.} A shared prior is an advantage only if it is distributed once and reused. Its size does not appear in our
-output sizes; for a single small file, a 2.2\,MB model dwarfs the file. Table~\ref{tab:main} therefore compares compressors \emph{given a shared
-prior} against compressors given none or a smaller one.
+\textbf{The shared model is a real cost.} A shared prior is an advantage only if it is distributed once and reused. The 5.27\,MB model does not appear in
+our output sizes; for a single small file it dwarfs the file. Table~\ref{tab:main} therefore compares compressors \emph{given a shared prior}
+against compressors given none or a smaller one; the 2.17\,MB zstd dictionary is the closest non-neural comparison and is still smaller than the model.
 
-\textbf{Speed.} The method is sequential at decoding time and orders of magnitude slower than DEFLATE, which limits it to settings where size
-matters far more than time.
+\textbf{Speed.} The method is sequential at decoding time (about 82\,KB/s here) and orders of magnitude slower than DEFLATE, which limits it to
+settings where size matters far more than time.
+
+\textbf{Transfer learning from existing models.} Instead of training a base model, one could adapt a pretrained language model, as in~\cite{deletang}.
+We did not: such models are much larger, running them on the CPU at byte granularity is slow, and bit-exact decoding across machines is harder to
+guarantee for a large floating-point network. It is the natural next step if the base model's training cost is the concern.
 
 %% ------------------------------------------------------------------
 \section{Limitations and Threats to Validity}
 \begin{enumerate}
-\item \textbf{No validation set.} Design decisions (predictor set, model width, training length, adapter search space) were made while observing
-results on the same 19 files; the reported numbers are likely optimistic.
-\item \textbf{Test-set provenance.} Test files come from the same machine and largely the same kinds of software as the training files. Exact
-duplicates were removed by hash, but near-duplicates (for example, other versions of the same library) may remain. Results on a different
-distribution are unmeasured.
-\item \textbf{Narrow data types.} Only text-like data was evaluated; binary formats, images and already-compressed data were not.
-\item \textbf{Single runs, no variance.} One training run and one measurement per configuration.
-\item \textbf{Missing baselines.} Context-mixing compressors (PAQ family, \tool{cmix}) and NNCP were not run; we expect them to be strong and make
-no claim of state-of-the-art performance.
-\item \textbf{Unequal priors.} The base model (2.17\,MB) is larger than the zstd dictionary (473\,KB), and neither is charged to the output.
-\item \textbf{No cross-machine test.} Determinism is designed for but was exercised on one machine only.
-\item \textbf{No ablations} isolating the predictors, the network, or the training-set size.
+\item \textbf{Single runs, no variance.} One training run per configuration and one measurement per file. Differences of a fraction of a percent in Tables~\ref{tab:val} and~\ref{tab:abl} are within what a different seed could change.
+\item \textbf{Test data from the training sources.} The in-distribution suites (enwik8, C4, Python) are held-out parts of the training datasets; they still share boilerplate with training (Table~\ref{tab:overlap}), and near-duplicates below our 20\% threshold may remain.
+\item \textbf{Text and code only.} The base model was trained on Wikipedia, web text and Python. On binary data its output is worse than storing the file; the adapters bring it below the raw size but never to the level of xz, Brotli or bzip2 (Table~\ref{tab:split}). The text/binary split of the benchmark files was made after seeing the results.
+\item \textbf{Missing baselines.} Context-mixing compressors (PAQ family, \tool{cmix}) and NNCP were not run; we expect them to be strong and make no claim of state-of-the-art performance.
+\item \textbf{Unequal priors.} The base model (5.27\,MB) is larger than the biggest zstd dictionary (2.17\,MB), and neither is charged to the output.
+\item \textbf{Truncated Silesia files and a mirrored Canterbury archive.} Silesia was used as the first 1\,MiB of each file, because neural decoding of 211\,MB is impractical; the Canterbury and Calgary archives were fetched from an Internet Archive copy.
+\item \textbf{No cross-machine test.} Determinism is designed for but was exercised on one machine only; the GPU is used for training only, and the saved weights are the single source of truth.
+\item \textbf{One smoke test on test data} (an intermediate model, base-only, on Canterbury) preceded the final evaluation; no choice depended on it.
 \end{enumerate}
 
 \section{Conclusion}
-We implemented and evaluated a lossless compressor in which a sender overfits low-rank adapters to a file on top of a shared base model and pays
-for the adapters in the output. On our held-out text-like files the system's output was 27.5\% smaller than \tool{gzip -9} and 14.0\% smaller than
-\tool{zstd -19} with a trained dictionary, but most of that margin comes from the shared base model and its adaptive predictors, not from the
-per-file adapters, which contributed 2.3\% overall and 0.5\% excluding one out-of-distribution file. The evidence is limited by the absence of a
-validation set, by a single-machine benchmark, and by the unaccounted size of the shared model. Natural next steps are the predictor ablation,
-evaluation on data from a different distribution, a cross-machine determinism test, and comparison with context-mixing compressors.
+We implemented a lossless compressor in which a sender may overfit low-rank adapters to a file on top of a shared base model, pays for them in the output, and keeps them only
+when they help, and we evaluated it with a protocol that has no private data and no overlap between training, validation and test data. Trained on 220\,MB of Wikipedia, web text and
+Python, the system is 22--25\% smaller than the strongest baseline on held-out data of the same kinds (including zstd with a dictionary trained on that data), and 10.9\%
+smaller than every baseline on benchmark-corpus text it never saw, where per-file adapters supply a gain of up to 52\% (mean 11.9\%) that they do not supply in distribution (0.3\% on 1\,MB files, none on small files). On
+binary files it loses to every baseline by 23\% in total. The evidence is limited by single runs, by the unaccounted size of the shared model (5.27\,MB), by the absence of
+context-mixing baselines, and by a model trained on text only. Natural next steps are a broader training mix including binary data, the comparison with PAQ-family compressors, adapters
+on a GPU to make the search faster, and a cross-machine determinism test.
 
 \section*{Reproducibility and Data Availability}
-Source code (GPL-3.0-or-later), the benchmark script and the raw benchmark outputs are available at
-\url{https://github.com/DaniDevML/LoraPack} (\tool{src/}, \tool{bench/}, \tool{bench/results/}). The test and training files and the trained base
-model are not included because they were drawn from software installed on a private machine. To reproduce the pipeline on other data, train a base
-model with \tool{lorapack train-base} and run \tool{bench/bench.sh}; the configuration used here is given in Sections III-B and III-D and
-Appendix~B.
+Source code (GPL-3.0-or-later), the benchmark scripts and the raw per-file results are available at
+\url{https://github.com/DaniDevML/LoraPack} (\tool{src/}, \tool{tools/}, \tool{bench/}, \tool{bench/results/}). All data is public:
+\tool{bench/prepare\_data.py} downloads and splits it, \tool{examples/overlap.rs} and \tool{bench/drop\_near\_duplicates.py} apply the
+contamination filter, \tool{lorapack export-feats} and \tool{tools/gpu\_train.py} train the model, and \tool{bench/run\_all.sh} runs the test. The
+trained base model is not committed; its SHA-256 is recorded in \tool{bench/results/}. The configuration is given in Appendix~B.
 
 \section*{Use of AI Assistance}
 The implementation and the drafting of this manuscript were carried out with the assistance of an AI model (Claude, Anthropic). The author directed
@@ -472,6 +540,13 @@ the project and is responsible for its content; all reported measurements are ta
 \bibitem{krause} B.~Krause, E.~Kahembwe, I.~Murray, and S.~Renals, ``Dynamic evaluation of neural sequence models,'' in \emph{Proc. ICML}, 2018.
 \bibitem{zstd} Y.~Collet and M.~Kucherawy, ``Zstandard compression and the `application/zstd' media type,'' RFC 8878, 2021.
 \bibitem{adam} D.~P. Kingma and J.~Ba, ``Adam: A method for stochastic optimization,'' in \emph{Proc. ICLR}, 2015. arXiv:1412.6980.
+
+\bibitem{mahoney_ltcb} M.~Mahoney, ``Large text compression benchmark (enwik8, enwik9),'' [Online]. Available: \url{http://mattmahoney.net/dc/text.html}
+\bibitem{c4} C.~Raffel \emph{et al.}, ``Exploring the limits of transfer learning with a unified text-to-text transformer,'' \emph{J. Mach. Learn. Res.}, vol.~21, no.~140, 2020 (C4 dataset).
+\bibitem{codeparrot} CodeParrot, ``codeparrot-clean-train / -valid,'' Hugging Face dataset. [Online]. Available: \url{https://huggingface.co/datasets/codeparrot/codeparrot-clean-train}
+\bibitem{canterbury} R.~Arnold and T.~Bell, ``A corpus for the evaluation of lossless compression algorithms,'' in \emph{Proc. Data Compression Conf.}, 1997.
+\bibitem{calgary} T.~C. Bell, J.~G. Cleary, and I.~H. Witten, \emph{Text Compression}. Prentice Hall, 1990 (Calgary corpus).
+\bibitem{silesia} S.~Deorowicz, ``Silesia compression corpus,'' [Online]. Available: \url{https://sun.aei.polsl.pl/~sdeor/index.php?page=silesia}
 \end{thebibliography}
 
 %% ------------------------------------------------------------------
@@ -479,43 +554,10 @@ the project and is responsible for its content; all reported measurements are ta
 \onecolumn
 \appendices
 \section{Per-file results}
-\begin{table}[!h]
-\centering
-\caption{Per-file sizes in bytes. ``LP base'' = \LP{} without adapters; ``LP +LoRA'' = best candidate of the adapter search (which includes the
-base-only candidate). All round trips verified. Raw outputs: \tool{bench/results/}. The shaded row is the one file where \LP{} loses.}
-\label{tab:perfile}
-\footnotesize
-\setlength{\tabcolsep}{4pt}
-\begin{tabular}{@{}rllrrrrrrrr@{}}
-\toprule
-\# & File & Type & Raw & gzip -9 & bzip2 -9 & xz -9e & zstd -19 & zstd+dict & LP base & LP +LoRA \\
-\midrule
-1  & 01.py   & Python     & 45,448 & 10,306 & 9,730  & 9,660  & 9,819  & 8,949  & 6,937  & 6,937 \\
-2  & 02.py   & Python     & 24,598 & 4,791  & 4,579  & 4,596  & 4,567  & 3,986  & 3,258  & 3,258 \\
-3  & 03.js   & JavaScript & 69,245 & 14,460 & 13,692 & 13,436 & 13,602 & 12,152 & 10,424 & 10,400 \\
-4  & 04.html & HTML       & 54,531 & 7,521  & 6,443  & 5,908  & 6,293  & 4,423  & 4,349  & 4,322 \\
-5  & 05.xml  & XML        & 20,221 & 2,698  & 2,716  & 2,568  & 2,607  & 2,204  & 1,711  & 1,711 \\
-6  & 06.h    & C header   & 28,767 & 6,079  & 5,726  & 5,532  & 5,737  & 5,024  & 4,006  & 4,006 \\
-7  & 07.js   & JavaScript & 59,097 & 14,854 & 14,084 & 14,056 & 14,228 & 12,922 & 11,819 & 11,635 \\
-8  & 08.h    & C header   & 19,617 & 5,578  & 5,405  & 5,432  & 5,383  & 4,643  & 3,784  & 3,784 \\
-9  & 09.xml  & XML        & 71,711 & 6,870  & 6,077  & 6,400  & 6,342  & 5,558  & 4,374  & 4,374 \\
-10 & 10.json & JSON       & 47,782 & 2,500  & 2,561  & 2,384  & 2,213  & 1,971  & 1,685  & 1,685 \\
-11 & 11.txt  & Plain text & 51,543 & 13,732 & 12,791 & 13,012 & 13,076 & 12,635 & 10,714 & 10,544 \\
-12 & 12.html & HTML       & 22,928 & 4,534  & 4,690  & 4,360  & 4,367  & 2,926  & 2,904  & 2,904 \\
-13 & 13.json & JSON       & 28,806 & 8,936  & 8,291  & 8,584  & 8,591  & 8,193  & 7,061  & 6,987 \\
-14 & 14.txt  & Plain text & 22,223 & 6,233  & 5,417  & 5,796  & 5,987  & 5,337  & 4,098  & 4,098 \\
-15 & 15.md   & Markdown   & 21,874 & 6,313  & 6,132  & 6,164  & 6,089  & 5,308  & 4,293  & 4,293 \\
-\rowcolor{black!10}
-16 & 16.cs   & Czech text, legacy enc. & 25,762 & 8,975 & 8,419 & 8,608 & 8,645 & 8,576 & 11,294 & 9,015 \\
-17 & 17.pm   & Perl       & 28,569 & 8,946  & 8,460  & 8,592  & 8,590  & 7,198  & 5,974  & 5,974 \\
-18 & 18.csv  & CSV        & 61,732 & 19,292 & 17,624 & 16,672 & 15,785 & 15,708 & 14,032 & 14,032 \\
-19 & 99\_ourcode.rs & Rust & 56,379 & 15,745 & 14,410 & 14,732 & 14,878 & 14,262 & 12,178 & 12,092 \\
-\midrule
-   & \textbf{Total} & & \textbf{760,833} & \textbf{168,363} & \textbf{157,247} & \textbf{156,492} & \textbf{156,799} & \textbf{141,975} & \textbf{124,895} & \textbf{122,051} \\
-\bottomrule
-\end{tabular}\\[3pt]
-{\footnotesize On \tool{12.html} the margin over zstd with dictionary is 22 bytes (2,904 vs.\ 2,926); on \tool{04.html} it is 101 bytes.}
-\end{table}
+Sizes in bytes. ``LP base'' = Lorapack without adapters; ``LP +LoRA'' = best candidate of the adapter search (which includes the base-only
+candidate); ``zstd+D'' = zstd with the 2.17\,MB dictionary trained on the training split. Best per row in bold. ``ok'' = decoded output identical to the input.
+Raw TSV files: \tool{bench/results/}.
+\input{generated/tab_perfile.tex}
 
 \section{Configuration used for the reported results}
 \begin{table}[!h]
@@ -527,13 +569,13 @@ base-only candidate). All round trips verified. Raw outputs: \tool{bench/results
 \toprule
 Item & Value \\
 \midrule
-Slots / dim / hidden & 12 context slots / 16 / 384 \\
+Slots / dim / hidden & 12 context slots / 16 / 768 \\
 Adaptive predictors & 13 (8 hashed orders, word, word + previous word, sparse, column-above, match) \\
-Base parameters & 543,128 (2,172,528 bytes including a 16-byte header) \\
-Base training & Adam, lr $3\times10^{-3}$ cosine to 5\%, batch 512, 20,000 steps, 46,000,000 bytes, about 592\,s \\
-Adapter training & Adam, lr $5\times10^{-3}$ cosine, batch 128, 15 epochs (large file: batch 256, 8 epochs) \\
-Search (test set) & rank \{1,2\} $\times$ layers \{output only, all three\} $\times$ bits \{4,5,6\}, plus base-only \\
-Search (large file) & rank 2 $\times$ layers \{output only, all three\} $\times$ bits \{5,6\}, plus base-only \\
+Base parameters & 1,318,040 (5,272,176 bytes including a 16-byte header) \\
+Base training & Adam, lr $3\times10^{-3}$ cosine to 5\%, batch 512, 100,000 steps, 220,054,598 bytes in 8,322 documents, 40 min on a GTX 1060 \\
+Adapter training & Adam, lr $5\times10^{-3}$ cosine; $<200$\,KB: batch 128, 15 epochs; $\ge200$\,KB: batch 256, 10 epochs \\
+Search ($<200$\,KB, 200--600\,KB) & rank \{1,2\} $\times$ layers \{output only, all three\} $\times$ bits \{4,5,6\}, plus base-only \\
+Search ($\ge600$\,KB) & rank 1 $\times$ all three layers $\times$ bits \{4,5,6\}, plus base-only \\
 Coder & 64-bit range coder, frequency total $2^{22}$, minimum symbol frequency 1 \\
 \bottomrule
 \end{tabular}

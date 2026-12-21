@@ -4,6 +4,7 @@
 use crate::math::Rng;
 use crate::model::*;
 use crate::pred::{precompute, NP};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::Instant;
 
@@ -89,16 +90,60 @@ fn par_grad(
     (total, loss)
 }
 
+/// Ideal code length in bits of every document under `base` (no adapters): what the arithmetic coder
+/// produces up to a few bytes of overhead, without running it. Forward passes only, parallel over documents.
+pub fn evaluate(base: &Base, docs: &[Doc]) -> Vec<f64> {
+    let next = AtomicUsize::new(0);
+    let mut out = vec![0f64; docs.len()];
+    thread::scope(|sc| {
+        let hs: Vec<_> = (0..num_threads())
+            .map(|_| {
+                sc.spawn(|| {
+                    let mut s = Scratch::new(base.cfg, 1);
+                    let mut ctx = vec![0u16; base.cfg.slots()];
+                    let mut cum = [0u32; 257];
+                    let mut res = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        if i >= docs.len() {
+                            break;
+                        }
+                        let d = &docs[i];
+                        let mut bits = 0f64;
+                        for t in 0..d.bytes.len() {
+                            make_tokens(&d.bytes, t, base.cfg.k, &d.feats[t * NP..], &mut ctx);
+                            forward(base, None, &ctx, &mut s);
+                            let total = cum_freqs(&s.lg, &mut cum);
+                            let b = d.bytes[t] as usize;
+                            bits += (total as f64 / (cum[b + 1] - cum[b]) as f64).log2();
+                        }
+                        res.push((i, bits));
+                    }
+                    res
+                })
+            })
+            .collect();
+        for h in hs {
+            for (i, b) in h.join().unwrap() {
+                out[i] = b;
+            }
+        }
+    });
+    out
+}
+
 pub struct BaseOpts {
     pub cfg: Config,
     pub steps: usize,
     pub batch: usize,
     pub lr: f32,
     pub seed: u64,
+    /// print validation bits/byte every this many steps (0 = only at the end)
+    pub eval_every: usize,
 }
 
-/// Train the general-purpose base model on a corpus of documents.
-pub fn train_base(docs: &[Doc], o: &BaseOpts) -> Base {
+/// Train the general-purpose base model on a corpus of documents. `val` is only reported, never trained on.
+pub fn train_base(docs: &[Doc], val: &[Doc], o: &BaseOpts) -> Base {
     let mut base = Base::random(o.cfg, o.seed);
     let mut idx: Vec<(u32, u32)> = Vec::new();
     for (di, d) in docs.iter().enumerate() {
@@ -132,6 +177,11 @@ pub fn train_base(docs: &[Doc], o: &BaseOpts) -> Base {
             );
             acc = 0.0;
             cnt = 0;
+        }
+        if !val.is_empty() && o.eval_every > 0 && (step + 1) % o.eval_every == 0 && step + 1 != o.steps {
+            let bits: f64 = evaluate(&base, val).iter().sum();
+            let n: usize = val.iter().map(|d| d.bytes.len()).sum();
+            eprintln!("  validation {:.4} bits/byte after {} steps", bits / n as f64, step + 1);
         }
     }
     base.build_table();

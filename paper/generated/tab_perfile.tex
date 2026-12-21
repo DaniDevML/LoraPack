@@ -1,0 +1,138 @@
+\begin{center}\textbf{enwik8 test (5 MB)}\\[2pt]
+\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrrrrrrl@{}}
+\toprule
+File & Raw & gzip & xz & brotli & zstd+D & LP base & LP +LoRA & ok \\
+\midrule
+\tool{enwik8\_test\_0.txt} & 1,000,000 & 363,693 & 299,428 & 289,256 & 286,715 & 214,958 & \textbf{214,846} & ok \\
+\tool{enwik8\_test\_1.txt} & 1,000,000 & 316,228 & 260,324 & 250,484 & 249,903 & 190,083 & \textbf{187,521} & ok \\
+\tool{enwik8\_test\_2.txt} & 1,000,000 & 367,691 & 303,920 & 293,140 & 290,814 & 218,059 & \textbf{217,879} & ok \\
+\tool{enwik8\_test\_3.txt} & 1,000,000 & 354,088 & 292,580 & 282,350 & 280,924 & 211,924 & \textbf{211,321} & ok \\
+\tool{enwik8\_test\_4.txt} & 1,000,000 & 361,596 & 297,692 & 287,692 & 284,915 & 214,279 & \textbf{214,259} & ok \\
+\bottomrule
+\end{tabular}
+\end{center}
+\begin{center}\textbf{C4 web text (20 files)}\\[2pt]
+\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrrrrrrl@{}}
+\toprule
+File & Raw & gzip & xz & brotli & zstd+D & LP base & LP +LoRA & ok \\
+\midrule
+\tool{web\_test\_30.txt} & 44,919 & 18,007 & 17,048 & 14,377 & 14,001 & \textbf{10,838} & \textbf{10,838} & ok \\
+\tool{web\_test\_31.txt} & 32,683 & 14,074 & 13,324 & 10,901 & 10,402 & \textbf{8,079} & \textbf{8,079} & ok \\
+\tool{web\_test\_32.txt} & 44,094 & 13,730 & 12,796 & 10,974 & 10,461 & \textbf{8,172} & \textbf{8,172} & ok \\
+\tool{web\_test\_33.txt} & 32,434 & 13,609 & 12,948 & 10,831 & 10,097 & \textbf{7,837} & \textbf{7,837} & ok \\
+\tool{web\_test\_34.txt} & 33,775 & 13,930 & 13,240 & 10,863 & 10,404 & \textbf{7,941} & \textbf{7,941} & ok \\
+\tool{web\_test\_35.txt} & 36,525 & 15,604 & 14,804 & 12,576 & 11,776 & \textbf{9,161} & \textbf{9,161} & ok \\
+\tool{web\_test\_36.txt} & 33,280 & 14,203 & 13,540 & 11,141 & 10,524 & \textbf{8,187} & \textbf{8,187} & ok \\
+\tool{web\_test\_37.txt} & 47,766 & 19,611 & 18,388 & 16,689 & 15,934 & \textbf{12,748} & \textbf{12,748} & ok \\
+\tool{web\_test\_38.txt} & 32,851 & 14,075 & 13,352 & 11,244 & 10,531 & \textbf{8,162} & \textbf{8,162} & ok \\
+\tool{web\_test\_39.txt} & 32,384 & 13,995 & 13,292 & 11,127 & 10,467 & \textbf{8,041} & \textbf{8,041} & ok \\
+\tool{web\_test\_40.txt} & 45,871 & 11,082 & 10,312 & 8,589 & 8,380 & \textbf{6,658} & \textbf{6,658} & ok \\
+\tool{web\_test\_41.txt} & 32,971 & 13,873 & 13,220 & 11,103 & 10,357 & \textbf{8,089} & \textbf{8,089} & ok \\
+\tool{web\_test\_42.txt} & 33,923 & 14,209 & 13,492 & 11,517 & 10,852 & \textbf{8,444} & \textbf{8,444} & ok \\
+\tool{web\_test\_43.txt} & 52,057 & 19,755 & 18,576 & 15,978 & 15,264 & \textbf{11,635} & \textbf{11,635} & ok \\
+\tool{web\_test\_44.txt} & 38,178 & 16,050 & 15,172 & 12,890 & 12,079 & \textbf{9,419} & \textbf{9,419} & ok \\
+\tool{web\_test\_45.txt} & 33,180 & 14,336 & 13,684 & 11,232 & 10,668 & \textbf{8,223} & \textbf{8,223} & ok \\
+\tool{web\_test\_46.txt} & 35,391 & 15,182 & 14,368 & 12,113 & 11,535 & \textbf{8,973} & \textbf{8,973} & ok \\
+\tool{web\_test\_47.txt} & 32,423 & 13,754 & 13,112 & 10,700 & 10,221 & \textbf{7,928} & \textbf{7,928} & ok \\
+\tool{web\_test\_48.txt} & 32,245 & 13,388 & 12,752 & 10,739 & 10,040 & \textbf{7,809} & \textbf{7,809} & ok \\
+\tool{web\_test\_49.txt} & 38,623 & 16,729 & 15,900 & 13,686 & 12,903 & \textbf{10,137} & \textbf{10,137} & ok \\
+\bottomrule
+\end{tabular}
+\end{center}
+\begin{center}\textbf{Python (CodeParrot)}\\[2pt]
+\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrrrrrrl@{}}
+\toprule
+File & Raw & gzip & xz & brotli & zstd+D & LP base & LP +LoRA & ok \\
+\midrule
+\tool{py\_test\_50.py} & 5,434 & 1,738 & 1,712 & 1,484 & 1,399 & \textbf{1,074} & \textbf{1,074} & ok \\
+\tool{py\_test\_52.py} & 5,557 & 1,731 & 1,788 & 1,490 & 1,345 & \textbf{995} & \textbf{995} & ok \\
+\tool{py\_test\_53.py} & 42,906 & 10,122 & 9,684 & 8,746 & 8,014 & \textbf{6,062} & \textbf{6,062} & ok \\
+\tool{py\_test\_54.py} & 2,804 & 1,191 & 1,260 & 1,022 & 991 & \textbf{892} & \textbf{892} & ok \\
+\tool{py\_test\_55.py} & 31,074 & 6,582 & 6,336 & 5,441 & 4,912 & \textbf{3,850} & \textbf{3,850} & ok \\
+\tool{py\_test\_56.py} & 7,727 & 1,479 & 1,512 & 1,258 & 1,165 & \textbf{886} & \textbf{886} & ok \\
+\tool{py\_test\_57.py} & 3,812 & 1,455 & 1,536 & 1,294 & 1,117 & \textbf{871} & \textbf{871} & ok \\
+\tool{py\_test\_58.py} & 11,938 & 3,191 & 3,168 & 2,717 & 2,349 & \textbf{1,767} & \textbf{1,767} & ok \\
+\tool{py\_test\_59.py} & 6,614 & 2,053 & 2,080 & 1,775 & 1,692 & \textbf{1,280} & \textbf{1,280} & ok \\
+\tool{py\_test\_60.py} & 2,368 & 916 & 992 & 825 & 730 & \textbf{586} & \textbf{586} & ok \\
+\tool{py\_test\_62.py} & 3,082 & 1,431 & 1,508 & 1,160 & 913 & \textbf{826} & \textbf{826} & ok \\
+\tool{py\_test\_63.py} & 4,202 & 1,496 & 1,572 & 1,243 & 1,063 & \textbf{750} & \textbf{750} & ok \\
+\tool{py\_test\_64.py} & 2,128 & 799 & 876 & 653 & 547 & \textbf{411} & \textbf{411} & ok \\
+\tool{py\_test\_65.py} & 11,997 & 3,273 & 3,204 & 2,877 & 2,785 & \textbf{2,179} & \textbf{2,179} & ok \\
+\tool{py\_test\_66.py} & 50,757 & 11,882 & 11,300 & 10,380 & 9,657 & \textbf{7,740} & \textbf{7,740} & ok \\
+\tool{py\_test\_67.py} & 4,681 & 944 & 1,000 & 840 & 739 & \textbf{550} & \textbf{550} & ok \\
+\tool{py\_test\_68.py} & 14,668 & 1,372 & 1,384 & 1,205 & 1,160 & \textbf{970} & \textbf{970} & ok \\
+\tool{py\_test\_69.py} & 11,253 & 3,296 & 3,228 & 2,683 & 2,316 & \textbf{1,842} & \textbf{1,842} & ok \\
+\tool{py\_test\_71.py} & 4,914 & 1,713 & 1,776 & 1,481 & 1,232 & \textbf{920} & \textbf{920} & ok \\
+\tool{py\_test\_72.py} & 2,434 & 904 & 984 & 782 & 672 & \textbf{519} & \textbf{519} & ok \\
+\tool{py\_test\_73.py} & 4,870 & 1,594 & 1,624 & 1,358 & 1,246 & \textbf{961} & \textbf{961} & ok \\
+\tool{py\_test\_74.py} & 6,474 & 1,570 & 1,620 & 1,367 & 1,292 & \textbf{966} & \textbf{966} & ok \\
+\bottomrule
+\end{tabular}
+\end{center}
+\begin{center}\textbf{Canterbury}\\[2pt]
+\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrrrrrrl@{}}
+\toprule
+File & Raw & gzip & xz & brotli & zstd+D & LP base & LP +LoRA & ok \\
+\midrule
+\tool{alice29.txt} & 152,089 & 54,191 & 48,536 & 46,487 & 46,302 & 41,862 & \textbf{38,259} & ok \\
+\tool{asyoulik.txt} & 125,179 & 48,829 & 44,600 & 42,712 & 42,513 & 36,195 & \textbf{34,661} & ok \\
+\tool{cp.html} & 24,603 & 7,981 & 7,660 & 6,894 & 7,042 & 6,608 & \textbf{6,551} & ok \\
+\tool{fields.c} & 11,150 & 3,136 & 3,040 & 2,717 & 2,748 & \textbf{2,515} & \textbf{2,515} & ok \\
+\tool{grammar.lsp} & 3,721 & 1,246 & 1,300 & 1,124 & 1,118 & \textbf{1,037} & \textbf{1,037} & ok \\
+\tool{kennedy.xls} & 1,029,744 & 209,733 & \textbf{51,876} & 61,498 & 65,080 & 1,286,450 & 81,677 & ok \\
+\tool{lcet10.txt} & 426,754 & 144,429 & 119,496 & 113,416 & 113,108 & 95,800 & \textbf{86,997} & ok \\
+\tool{plrabn12.txt} & 481,861 & 194,277 & 165,464 & 163,267 & 162,599 & 157,789 & \textbf{132,530} & ok \\
+\tool{ptt5} & 513,216 & 52,382 & \textbf{39,868} & 40,939 & 44,575 & 293,923 & 58,209 & ok \\
+\tool{sum} & 38,240 & 12,772 & \textbf{9,508} & 10,144 & 10,579 & 41,099 & 15,126 & ok \\
+\tool{xargs.1} & 4,227 & 1,756 & 1,820 & 1,464 & 1,429 & \textbf{1,218} & \textbf{1,218} & ok \\
+\bottomrule
+\end{tabular}
+\end{center}
+\begin{center}\textbf{Calgary}\\[2pt]
+\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrrrrrrl@{}}
+\toprule
+File & Raw & gzip & xz & brotli & zstd+D & LP base & LP +LoRA & ok \\
+\midrule
+\tool{bib} & 111,261 & 34,900 & 30,612 & 28,380 & 29,160 & 24,941 & \textbf{23,107} & ok \\
+\tool{book1} & 768,771 & 312,281 & 261,384 & 256,323 & 255,007 & 218,432 & \textbf{208,008} & ok \\
+\tool{book2} & 610,856 & 206,158 & 169,872 & 165,262 & 165,540 & 141,184 & \textbf{134,578} & ok \\
+\tool{geo} & 102,400 & 68,414 & 53,176 & \textbf{52,915} & 63,110 & 228,632 & 55,960 & ok \\
+\tool{news} & 377,109 & 144,400 & 118,916 & 112,968 & 113,126 & 98,621 & \textbf{94,358} & ok \\
+\tool{obj1} & 21,504 & 10,320 & 9,464 & \textbf{9,341} & 9,503 & 32,251 & 13,323 & ok \\
+\tool{obj2} & 246,814 & 81,087 & \textbf{61,464} & 65,203 & 69,733 & 341,158 & 96,423 & ok \\
+\tool{paper1} & 53,161 & 18,543 & 17,300 & 15,457 & 15,428 & 13,585 & \textbf{13,530} & ok \\
+\tool{paper2} & 82,199 & 29,667 & 27,272 & 24,850 & 24,166 & 19,577 & \textbf{19,365} & ok \\
+\tool{pic} & 513,216 & 52,381 & \textbf{39,868} & 40,939 & 44,575 & 293,923 & 58,209 & ok \\
+\tool{progc} & 39,611 & 13,261 & 12,580 & 11,619 & 11,622 & \textbf{10,767} & \textbf{10,767} & ok \\
+\tool{progl} & 71,646 & 16,164 & 14,976 & 14,003 & 14,180 & 14,830 & \textbf{13,482} & ok \\
+\tool{progp} & 49,379 & 11,186 & 10,356 & \textbf{9,880} & 10,052 & 10,421 & 10,116 & ok \\
+\tool{trans} & 93,695 & 18,862 & 16,700 & \textbf{15,402} & 15,579 & 35,190 & 16,715 & ok \\
+\bottomrule
+\end{tabular}
+\end{center}
+\begin{center}\textbf{Silesia (first 1 MiB)}\\[2pt]
+\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrrrrrrl@{}}
+\toprule
+File & Raw & gzip & xz & brotli & zstd+D & LP base & LP +LoRA & ok \\
+\midrule
+\tool{dickens.1m} & 1,048,576 & 388,844 & 310,248 & 305,265 & 304,039 & 277,970 & \textbf{241,194} & ok \\
+\tool{mozilla.1m} & 1,048,576 & 661,204 & 641,452 & \textbf{635,440} & 639,856 & 1,396,299 & 659,417 & ok \\
+\tool{mr.1m} & 1,048,576 & 346,524 & 264,600 & 271,989 & 304,638 & 941,121 & 277,637 & ok \\
+\tool{nci.1m} & 1,048,576 & 100,923 & 64,588 & 65,459 & 70,637 & 73,180 & \textbf{58,690} & ok \\
+\tool{ooffice.1m} & 1,048,576 & 582,080 & \textbf{481,088} & 488,479 & 508,042 & 1,815,226 & 632,433 & ok \\
+\tool{osdb.1m} & 1,048,576 & 388,939 & 314,080 & 312,387 & 343,648 & 814,424 & 347,741 & ok \\
+\tool{reymont.1m} & 1,048,576 & 285,139 & 226,712 & 228,207 & 232,134 & 295,942 & 218,706 & ok \\
+\tool{samba.1m} & 1,048,576 & 330,904 & 288,664 & \textbf{282,533} & 288,350 & 431,806 & 308,288 & ok \\
+\tool{sao.1m} & 1,048,576 & 774,553 & \textbf{650,284} & 674,615 & 731,533 & 1,947,980 & 900,743 & ok \\
+\tool{webster.1m} & 1,048,576 & 302,930 & 246,800 & 239,314 & 240,663 & 254,273 & \textbf{199,955} & ok \\
+\tool{x-ray.1m} & 1,048,576 & 710,922 & 536,964 & 576,209 & 627,111 & 2,106,801 & 737,014 & ok \\
+\tool{xml.1m} & 1,048,576 & 148,769 & 122,052 & 119,727 & 120,625 & 122,051 & \textbf{101,672} & ok \\
+\bottomrule
+\end{tabular}
+\end{center}

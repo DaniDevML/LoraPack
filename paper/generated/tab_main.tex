@@ -1,0 +1,13 @@
+\begin{tabular}{@{}l r rrrrrrrrr@{}}
+\toprule
+Suite & Files & gzip & bzip2 & xz & zstd & brotli & zstd+d & zstd+D & LP base & LP +LoRA \\
+\midrule
+enwik8 test (5 MB) & 5 & 2.821 & 2.279 & 2.326 & 2.398 & 2.245 & 2.439 & 2.229 & 1.679 & \textbf{1.673} \\
+C4 web text (20 files) & 20 & 3.210 & 2.906 & 3.040 & 3.062 & 2.567 & 2.650 & 2.435 & \textbf{1.894} & \textbf{1.894} \\
+Python (CodeParrot) & 22 & 2.010 & 2.034 & 1.991 & 1.948 & 1.724 & 1.661 & 1.567 & \textbf{1.221} & \textbf{1.221} \\
+\midrule
+Canterbury & 11 & 2.080 & 1.545 & 1.404 & 1.470 & 1.397 & 1.456 & 1.415 & 5.591 & \textbf{1.306} \\
+Calgary & 14 & 2.591 & 2.109 & 2.149 & 2.243 & 2.095 & 2.228 & 2.141 & 3.778 & \textbf{1.956} \\
+Silesia (first 1 MiB) & 12 & 3.193 & \textbf{2.609} & 2.637 & 2.825 & 2.670 & 2.864 & 2.805 & 6.661 & 2.978 \\
+\bottomrule
+\end{tabular}

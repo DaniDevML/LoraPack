@@ -1,0 +1,25 @@
+== enwik8_val_0.txt (1 MB), two search settings
+== --ranks 0,1,2 --masks 4,7 --qbits 4,5,6 --epochs 10 --batch 256
+  candidate base only: 233733 bytes
+  candidate rank 1 mask 4 q4 adp 203+ 233807 B: 234010 bytes
+  candidate rank 1 mask 4 q5 adp 295+ 233234 B: 233529 bytes
+  candidate rank 1 mask 4 q6 adp 384+ 233118 B: 233502 bytes
+  candidate rank 1 mask 7 q4 adp 863+ 232451 B: 233314 bytes
+  candidate rank 1 mask 7 q5 adp 1194+ 232020 B: 233214 bytes
+  candidate rank 1 mask 7 q6 adp 1528+ 231793 B: 233321 bytes
+  candidate rank 2 mask 4 q4 adp 335+ 233390 B: 233725 bytes
+  candidate rank 2 mask 4 q5 adp 500+ 233476 B: 233976 bytes
+  candidate rank 2 mask 4 q6 adp 675+ 232639 B: 233314 bytes
+  candidate rank 2 mask 7 q4 adp 1501+ 232086 B: 233587 bytes
+  candidate rank 2 mask 7 q5 adp 2152+ 231425 B: 233577 bytes
+  candidate rank 2 mask 7 q6 adp 2792+ 230943 B: 233735 bytes
+time 416s
+== --ranks 0,2 --masks 4,7 --qbits 5,6 --epochs 5 --batch 256
+  candidate base only: 233733 bytes
+  candidate rank 2 mask 4 q5 adp 549+ 232938 B: 233487 bytes
+  candidate rank 2 mask 4 q6 adp 724+ 232627 B: 233351 bytes
+  candidate rank 2 mask 7 q5 adp 2317+ 231316 B: 233633 bytes
+  candidate rank 2 mask 7 q6 adp 2964+ 231046 B: 234010 bytes
+time 123s
+
+[exited with code 0]

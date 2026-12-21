@@ -1,4 +1,0 @@
-file                 raw    gzip-9   bzip2-9     xz-9e   zstd-19 zstd+dict  lorapack  check
-big1.js           778112    155508    123326    120844    123866    121358    100348     ok   (compress 7.7s, decompress 7.64s)
-TOTAL             778112    155508    123326    120844    123866    121358    100348
-roundtrip failures: 0

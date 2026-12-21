@@ -1,0 +1,180 @@
+== py_val_01.py raw=10913
+  candidate base only: 1691 bytes
+  candidate rank 1 mask 4 q4: adapters 281 B + payload 1590 B: 1871 bytes
+  candidate rank 1 mask 4 q5: adapters 378 B + payload 1581 B: 1959 bytes
+  candidate rank 1 mask 4 q6: adapters 474 B + payload 1579 B: 2053 bytes
+  candidate rank 1 mask 7 q4: adapters 1046 B + payload 1357 B: 2403 bytes
+  candidate rank 1 mask 7 q5: adapters 1389 B + payload 1345 B: 2734 bytes
+  candidate rank 1 mask 7 q6: adapters 1730 B + payload 1342 B: 3072 bytes
+  candidate rank 2 mask 4 q4: adapters 518 B + payload 1520 B: 2038 bytes
+  candidate rank 2 mask 4 q5: adapters 701 B + payload 1515 B: 2216 bytes
+  candidate rank 2 mask 4 q6: adapters 886 B + payload 1511 B: 2397 bytes
+  candidate rank 2 mask 7 q4: adapters 1954 B + payload 1159 B: 3113 bytes
+  candidate rank 2 mask 7 q5: adapters 2625 B + payload 1139 B: 3764 bytes
+  candidate rank 2 mask 7 q6: adapters 3280 B + payload 1133 B: 4413 bytes
+  candidate rank 4 mask 4 q4: adapters 891 B + payload 1432 B: 2323 bytes
+  candidate rank 4 mask 4 q5: adapters 1235 B + payload 1397 B: 2632 bytes
+  candidate rank 4 mask 4 q6: adapters 1589 B + payload 1390 B: 2979 bytes
+  candidate rank 4 mask 7 q4: adapters 3816 B + payload 868 B: 4684 bytes
+  candidate rank 4 mask 7 q5: adapters 5143 B + payload 826 B: 5969 bytes
+  candidate rank 4 mask 7 q6: adapters 6426 B + payload 816 B: 7242 bytes
+== py_val_02.py raw=6485
+  candidate base only: 1158 bytes
+  candidate rank 1 mask 4 q4: adapters 278 B + payload 1104 B: 1382 bytes
+  candidate rank 1 mask 4 q5: adapters 377 B + payload 1100 B: 1477 bytes
+  candidate rank 1 mask 4 q6: adapters 474 B + payload 1099 B: 1573 bytes
+  candidate rank 1 mask 7 q4: adapters 1031 B + payload 965 B: 1996 bytes
+  candidate rank 1 mask 7 q5: adapters 1375 B + payload 960 B: 2335 bytes
+  candidate rank 1 mask 7 q6: adapters 1716 B + payload 958 B: 2674 bytes
+  candidate rank 2 mask 4 q4: adapters 502 B + payload 1061 B: 1563 bytes
+  candidate rank 2 mask 4 q5: adapters 684 B + payload 1053 B: 1737 bytes
+  candidate rank 2 mask 4 q6: adapters 871 B + payload 1052 B: 1923 bytes
+  candidate rank 2 mask 7 q4: adapters 1890 B + payload 830 B: 2720 bytes
+  candidate rank 2 mask 7 q5: adapters 2559 B + payload 816 B: 3375 bytes
+  candidate rank 2 mask 7 q6: adapters 3211 B + payload 813 B: 4024 bytes
+  candidate rank 4 mask 4 q4: adapters 942 B + payload 988 B: 1930 bytes
+  candidate rank 4 mask 4 q5: adapters 1304 B + payload 980 B: 2284 bytes
+  candidate rank 4 mask 4 q6: adapters 1662 B + payload 977 B: 2639 bytes
+  candidate rank 4 mask 7 q4: adapters 3590 B + payload 625 B: 4215 bytes
+  candidate rank 4 mask 7 q5: adapters 4906 B + payload 603 B: 5509 bytes
+  candidate rank 4 mask 7 q6: adapters 6187 B + payload 596 B: 6783 bytes
+== py_val_03.py raw=4174
+  candidate base only: 649 bytes
+  candidate rank 1 mask 4 q4: adapters 296 B + payload 598 B: 894 bytes
+  candidate rank 1 mask 4 q5: adapters 390 B + payload 595 B: 985 bytes
+  candidate rank 1 mask 4 q6: adapters 491 B + payload 594 B: 1085 bytes
+  candidate rank 1 mask 7 q4: adapters 1035 B + payload 507 B: 1542 bytes
+  candidate rank 1 mask 7 q5: adapters 1378 B + payload 501 B: 1879 bytes
+  candidate rank 1 mask 7 q6: adapters 1718 B + payload 500 B: 2218 bytes
+  candidate rank 2 mask 4 q4: adapters 539 B + payload 564 B: 1103 bytes
+  candidate rank 2 mask 4 q5: adapters 721 B + payload 561 B: 1282 bytes
+  candidate rank 2 mask 4 q6: adapters 907 B + payload 560 B: 1467 bytes
+  candidate rank 2 mask 7 q4: adapters 1936 B + payload 420 B: 2356 bytes
+  candidate rank 2 mask 7 q5: adapters 2603 B + payload 413 B: 3016 bytes
+  candidate rank 2 mask 7 q6: adapters 3260 B + payload 411 B: 3671 bytes
+  candidate rank 4 mask 4 q4: adapters 997 B + payload 524 B: 1521 bytes
+  candidate rank 4 mask 4 q5: adapters 1363 B + payload 521 B: 1884 bytes
+  candidate rank 4 mask 4 q6: adapters 1706 B + payload 520 B: 2226 bytes
+  candidate rank 4 mask 7 q4: adapters 3689 B + payload 305 B: 3994 bytes
+  candidate rank 4 mask 7 q5: adapters 5003 B + payload 295 B: 5298 bytes
+  candidate rank 4 mask 7 q6: adapters 6276 B + payload 293 B: 6569 bytes
+== py_val_04.py raw=25304
+  candidate base only: 3234 bytes
+  candidate rank 1 mask 4 q4: adapters 255 B + payload 3103 B: 3358 bytes
+  candidate rank 1 mask 4 q5: adapters 350 B + payload 3086 B: 3436 bytes
+  candidate rank 1 mask 4 q6: adapters 449 B + payload 3083 B: 3532 bytes
+  candidate rank 1 mask 7 q4: adapters 1001 B + payload 2816 B: 3817 bytes
+  candidate rank 1 mask 7 q5: adapters 1343 B + payload 2776 B: 4119 bytes
+  candidate rank 1 mask 7 q6: adapters 1683 B + payload 2767 B: 4450 bytes
+  candidate rank 2 mask 4 q4: adapters 473 B + payload 3040 B: 3513 bytes
+  candidate rank 2 mask 4 q5: adapters 653 B + payload 3002 B: 3655 bytes
+  candidate rank 2 mask 4 q6: adapters 829 B + payload 2993 B: 3822 bytes
+  candidate rank 2 mask 7 q4: adapters 1868 B + payload 2565 B: 4433 bytes
+  candidate rank 2 mask 7 q5: adapters 2538 B + payload 2486 B: 5024 bytes
+  candidate rank 2 mask 7 q6: adapters 3196 B + payload 2470 B: 5666 bytes
+  candidate rank 4 mask 4 q4: adapters 938 B + payload 2907 B: 3845 bytes
+  candidate rank 4 mask 4 q5: adapters 1293 B + payload 2858 B: 4151 bytes
+  candidate rank 4 mask 4 q6: adapters 1649 B + payload 2847 B: 4496 bytes
+  candidate rank 4 mask 7 q4: adapters 3570 B + payload 2116 B: 5686 bytes
+  candidate rank 4 mask 7 q5: adapters 4886 B + payload 1969 B: 6855 bytes
+  candidate rank 4 mask 7 q6: adapters 6173 B + payload 1933 B: 8106 bytes
+== py_val_05.py raw=3735
+  candidate base only: 1145 bytes
+  candidate rank 1 mask 4 q4: adapters 282 B + payload 1030 B: 1312 bytes
+  candidate rank 1 mask 4 q5: adapters 380 B + payload 1025 B: 1405 bytes
+  candidate rank 1 mask 4 q6: adapters 479 B + payload 1024 B: 1503 bytes
+  candidate rank 1 mask 7 q4: adapters 1068 B + payload 860 B: 1928 bytes
+  candidate rank 1 mask 7 q5: adapters 1408 B + payload 848 B: 2256 bytes
+  candidate rank 1 mask 7 q6: adapters 1750 B + payload 845 B: 2595 bytes
+  candidate rank 2 mask 4 q4: adapters 575 B + payload 986 B: 1561 bytes
+  candidate rank 2 mask 4 q5: adapters 757 B + payload 982 B: 1739 bytes
+  candidate rank 2 mask 4 q6: adapters 946 B + payload 981 B: 1927 bytes
+  candidate rank 2 mask 7 q4: adapters 2025 B + payload 753 B: 2778 bytes
+  candidate rank 2 mask 7 q5: adapters 2693 B + payload 743 B: 3436 bytes
+  candidate rank 2 mask 7 q6: adapters 3354 B + payload 741 B: 4095 bytes
+  candidate rank 4 mask 4 q4: adapters 1080 B + payload 922 B: 2002 bytes
+  candidate rank 4 mask 4 q5: adapters 1429 B + payload 917 B: 2346 bytes
+  candidate rank 4 mask 4 q6: adapters 1778 B + payload 916 B: 2694 bytes
+  candidate rank 4 mask 7 q4: adapters 3702 B + payload 601 B: 4303 bytes
+  candidate rank 4 mask 7 q5: adapters 5029 B + payload 587 B: 5616 bytes
+  candidate rank 4 mask 7 q6: adapters 6308 B + payload 585 B: 6893 bytes
+== web_val_00.txt raw=33388
+  candidate base only: 9450 bytes
+  candidate rank 1 mask 4 q4: adapters 251 B + payload 9365 B: 9616 bytes
+  candidate rank 1 mask 4 q5: adapters 337 B + payload 9349 B: 9686 bytes
+  candidate rank 1 mask 4 q6: adapters 433 B + payload 9342 B: 9775 bytes
+  candidate rank 1 mask 7 q4: adapters 941 B + payload 9164 B: 10105 bytes
+  candidate rank 1 mask 7 q5: adapters 1280 B + payload 9126 B: 10406 bytes
+  candidate rank 1 mask 7 q6: adapters 1616 B + payload 9112 B: 10728 bytes
+  candidate rank 2 mask 4 q4: adapters 434 B + payload 9342 B: 9776 bytes
+  candidate rank 2 mask 4 q5: adapters 615 B + payload 9300 B: 9915 bytes
+  candidate rank 2 mask 4 q6: adapters 793 B + payload 9287 B: 10080 bytes
+  candidate rank 2 mask 7 q4: adapters 1672 B + payload 9016 B: 10688 bytes
+  candidate rank 2 mask 7 q5: adapters 2329 B + payload 8878 B: 11207 bytes
+  candidate rank 2 mask 7 q6: adapters 2981 B + payload 8850 B: 11831 bytes
+  candidate rank 4 mask 4 q4: adapters 782 B + payload 9317 B: 10099 bytes
+  candidate rank 4 mask 4 q5: adapters 1136 B + payload 9234 B: 10370 bytes
+  candidate rank 4 mask 4 q6: adapters 1488 B + payload 9192 B: 10680 bytes
+  candidate rank 4 mask 7 q4: adapters 3447 B + payload 8690 B: 12137 bytes
+  candidate rank 4 mask 7 q5: adapters 4757 B + payload 8428 B: 13185 bytes
+  candidate rank 4 mask 7 q6: adapters 6046 B + payload 8352 B: 14398 bytes
+== web_val_01.txt raw=35468
+  candidate base only: 9587 bytes
+  candidate rank 1 mask 4 q4: adapters 276 B + payload 9509 B: 9785 bytes
+  candidate rank 1 mask 4 q5: adapters 367 B + payload 9481 B: 9848 bytes
+  candidate rank 1 mask 4 q6: adapters 460 B + payload 9478 B: 9938 bytes
+  candidate rank 1 mask 7 q4: adapters 945 B + payload 9284 B: 10229 bytes
+  candidate rank 1 mask 7 q5: adapters 1290 B + payload 9229 B: 10519 bytes
+  candidate rank 1 mask 7 q6: adapters 1625 B + payload 9221 B: 10846 bytes
+  candidate rank 2 mask 4 q4: adapters 487 B + payload 9480 B: 9967 bytes
+  candidate rank 2 mask 4 q5: adapters 659 B + payload 9429 B: 10088 bytes
+  candidate rank 2 mask 4 q6: adapters 851 B + payload 9411 B: 10262 bytes
+  candidate rank 2 mask 7 q4: adapters 1805 B + payload 9055 B: 10860 bytes
+  candidate rank 2 mask 7 q5: adapters 2469 B + payload 8963 B: 11432 bytes
+  candidate rank 2 mask 7 q6: adapters 3122 B + payload 8936 B: 12058 bytes
+  candidate rank 4 mask 4 q4: adapters 936 B + payload 9412 B: 10348 bytes
+  candidate rank 4 mask 4 q5: adapters 1291 B + payload 9322 B: 10613 bytes
+  candidate rank 4 mask 4 q6: adapters 1646 B + payload 9295 B: 10941 bytes
+  candidate rank 4 mask 7 q4: adapters 3343 B + payload 8727 B: 12070 bytes
+  candidate rank 4 mask 7 q5: adapters 4657 B + payload 8485 B: 13142 bytes
+  candidate rank 4 mask 7 q6: adapters 5934 B + payload 8416 B: 14350 bytes
+== web_val_02.txt raw=32950
+  candidate base only: 9268 bytes
+  candidate rank 1 mask 4 q4: adapters 222 B + payload 9168 B: 9390 bytes
+  candidate rank 1 mask 4 q5: adapters 312 B + payload 9169 B: 9481 bytes
+  candidate rank 1 mask 4 q6: adapters 405 B + payload 9130 B: 9535 bytes
+  candidate rank 1 mask 7 q4: adapters 952 B + payload 8940 B: 9892 bytes
+  candidate rank 1 mask 7 q5: adapters 1289 B + payload 8902 B: 10191 bytes
+  candidate rank 1 mask 7 q6: adapters 1629 B + payload 8884 B: 10513 bytes
+  candidate rank 2 mask 4 q4: adapters 434 B + payload 9157 B: 9591 bytes
+  candidate rank 2 mask 4 q5: adapters 604 B + payload 9101 B: 9705 bytes
+  candidate rank 2 mask 4 q6: adapters 788 B + payload 9069 B: 9857 bytes
+  candidate rank 2 mask 7 q4: adapters 1782 B + payload 8781 B: 10563 bytes
+  candidate rank 2 mask 7 q5: adapters 2445 B + payload 8638 B: 11083 bytes
+  candidate rank 2 mask 7 q6: adapters 3103 B + payload 8598 B: 11701 bytes
+  candidate rank 4 mask 4 q4: adapters 825 B + payload 9136 B: 9961 bytes
+  candidate rank 4 mask 4 q5: adapters 1174 B + payload 8997 B: 10171 bytes
+  candidate rank 4 mask 4 q6: adapters 1520 B + payload 8954 B: 10474 bytes
+  candidate rank 4 mask 7 q4: adapters 3455 B + payload 8420 B: 11875 bytes
+  candidate rank 4 mask 7 q5: adapters 4768 B + payload 8140 B: 12908 bytes
+  candidate rank 4 mask 7 q6: adapters 6053 B + payload 8081 B: 14134 bytes
+== web_val_03.txt raw=33378
+  candidate base only: 9820 bytes
+  candidate rank 1 mask 4 q4: adapters 280 B + payload 9692 B: 9972 bytes
+  candidate rank 1 mask 4 q5: adapters 374 B + payload 9681 B: 10055 bytes
+  candidate rank 1 mask 4 q6: adapters 473 B + payload 9668 B: 10141 bytes
+  candidate rank 1 mask 7 q4: adapters 1014 B + payload 9466 B: 10480 bytes
+  candidate rank 1 mask 7 q5: adapters 1357 B + payload 9424 B: 10781 bytes
+  candidate rank 1 mask 7 q6: adapters 1698 B + payload 9408 B: 11106 bytes
+  candidate rank 2 mask 4 q4: adapters 488 B + payload 9674 B: 10162 bytes
+  candidate rank 2 mask 4 q5: adapters 673 B + payload 9628 B: 10301 bytes
+  candidate rank 2 mask 4 q6: adapters 854 B + payload 9593 B: 10447 bytes
+  candidate rank 2 mask 7 q4: adapters 1829 B + payload 9257 B: 11086 bytes
+  candidate rank 2 mask 7 q5: adapters 2496 B + payload 9160 B: 11656 bytes
+  candidate rank 2 mask 7 q6: adapters 3154 B + payload 9129 B: 12283 bytes
+  candidate rank 4 mask 4 q4: adapters 915 B + payload 9627 B: 10542 bytes
+  candidate rank 4 mask 4 q5: adapters 1272 B + payload 9512 B: 10784 bytes
+  candidate rank 4 mask 4 q6: adapters 1619 B + payload 9487 B: 11106 bytes
+  candidate rank 4 mask 7 q4: adapters 3354 B + payload 8921 B: 12275 bytes
+  candidate rank 4 mask 7 q5: adapters 4665 B + payload 8659 B: 13324 bytes
+  candidate rank 4 mask 7 q6: adapters 5944 B + payload 8592 B: 14536 bytes

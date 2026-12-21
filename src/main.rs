@@ -6,7 +6,9 @@ use std::path::Path;
 use std::time::Instant;
 
 const USAGE: &str = "usage:
-  lorapack train-base <file|dir>... --out base.ncb [--list paths.txt --file-cap 400000 --k 16 --d 16 --h 256 --steps 3000 --batch 512 --lr 0.003 --max-bytes 20000000]
+  lorapack train-base <file|dir>... --out base.ncb [--list paths.txt --file-cap 400000 --k 16 --d 16 --h 256 --steps 3000 --batch 512 --lr 0.003 --max-bytes 20000000 --val dir --eval-every 5000]
+      each input file is one training document; --val files are measured (bits/byte) but never trained on
+  lorapack eval <file|dir>... --base base.ncb      ideal code length of each file (no adapters), grouped by parent directory
   lorapack compress   <in> <out> --base base.ncb [--ranks 0,2,4 --masks 7 --qbits 4,6,8 --epochs 30 --batch 128 --lr 0.005 --l1 0]
       ranks: LoRA ranks to try (0 = base model only); masks: bitmask of adapted layers (1=W1, 2=W2, 4=Wo)
   lorapack decompress <in> <out> --base base.ncb";
@@ -55,6 +57,49 @@ fn collect(p: &Path, out: &mut Vec<Vec<u8>>, budget: &mut usize) {
     }
 }
 
+/// Every file under `p`, in sorted order, with its path.
+fn read_tree(p: &Path, out: &mut Vec<(String, Vec<u8>)>) {
+    if p.is_dir() {
+        if let Ok(rd) = std::fs::read_dir(p) {
+            let mut es: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+            es.sort();
+            for e in es {
+                read_tree(&e, out);
+            }
+        }
+    } else if let Ok(b) = std::fs::read(p) {
+        if !b.is_empty() {
+            out.push((p.to_string_lossy().into_owned(), b));
+        }
+    }
+}
+
+/// Bits per byte of each file and of each suite (= parent directory name) under `base`, from ideal code lengths.
+fn report(base: &Base, files: Vec<(String, Vec<u8>)>, per_file: bool) -> f64 {
+    let names: Vec<String> = files.iter().map(|(p, _)| p.clone()).collect();
+    let docs = make_docs(files.into_iter().map(|(_, b)| b).collect());
+    let bits = evaluate(base, &docs);
+    let mut suites: Vec<(String, f64, usize)> = Vec::new();
+    for ((name, d), b) in names.iter().zip(&docs).zip(&bits) {
+        let suite = Path::new(name).parent().and_then(|p| p.file_name()).map_or(String::new(), |s| s.to_string_lossy().into_owned());
+        if per_file {
+            println!("{name}\t{}\t{:.4}", d.bytes.len(), b / d.bytes.len() as f64);
+        }
+        match suites.iter_mut().find(|s| s.0 == suite) {
+            Some(s) => {
+                s.1 += b;
+                s.2 += d.bytes.len();
+            }
+            None => suites.push((suite, *b, d.bytes.len())),
+        }
+    }
+    let (tb, tn) = suites.iter().fold((0f64, 0usize), |a, s| (a.0 + s.1, a.1 + s.2));
+    for (s, b, n) in &suites {
+        eprintln!("  {s:<12} {n:>10} bytes  {:.4} bits/byte", b / *n as f64);
+    }
+    tb / tn.max(1) as f64
+}
+
 fn run() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (pos, o) = parse(&args);
@@ -80,11 +125,66 @@ fn run() -> Result<(), String> {
             let total: usize = docs.iter().map(|d| d.len()).sum();
             eprintln!("corpus: {} files, {} bytes, {} threads", docs.len(), total, num_threads());
             let cfg = Config { k: get(&o, "k", 16), d: get(&o, "d", 16), h: get(&o, "h", 256) };
-            let bo = BaseOpts { cfg, steps: get(&o, "steps", 3000), batch: get(&o, "batch", 512), lr: get(&o, "lr", 3e-3), seed: 42 };
+            let bo = BaseOpts {
+                cfg,
+                steps: get(&o, "steps", 3000),
+                batch: get(&o, "batch", 512),
+                lr: get(&o, "lr", 3e-3),
+                seed: 42,
+                eval_every: get(&o, "eval-every", 0),
+            };
+            // validation files are only measured, never trained on
+            let mut vfiles = vec![];
+            if let Some(v) = o.get("val") {
+                read_tree(Path::new(v), &mut vfiles);
+            }
+            let vnames: Vec<(String, Vec<u8>)> = vfiles.clone();
+            let val = make_docs(vfiles.into_iter().map(|(_, b)| b).collect());
             let docs = make_docs(docs);
-            let base = train_base(&docs, &bo);
+            let base = train_base(&docs, &val, &bo);
             base.save(out).map_err(|e| e.to_string())?;
             eprintln!("saved {out} (fingerprint {:08x})", base.fingerprint());
+            if !vnames.is_empty() {
+                eprintln!("final validation:");
+                let bpb = report(&base, vnames, false);
+                eprintln!("  all          {bpb:.4} bits/byte");
+            }
+        }
+        "export-feats" => {
+            // lorapack export-feats <dir>... --out prefix : dump a corpus for the GPU trainer (tools/gpu_train.py)
+            //   prefix.bytes (u8), prefix.feats (u16 LE x NP per byte, packed predictor outputs), prefix.docs (u64 LE start offsets, + total)
+            use std::io::Write;
+            let out = o.get("out").ok_or("--out required")?;
+            let mut files = vec![];
+            for p in &pos[1..] {
+                read_tree(Path::new(p), &mut files);
+            }
+            let docs = make_docs(files.into_iter().map(|(_, b)| b).collect());
+            let mut fb = std::io::BufWriter::new(std::fs::File::create(format!("{out}.bytes")).map_err(|e| e.to_string())?);
+            let mut ff = std::io::BufWriter::new(std::fs::File::create(format!("{out}.feats")).map_err(|e| e.to_string())?);
+            let mut starts: Vec<u8> = vec![];
+            let mut off = 0u64;
+            for d in &docs {
+                starts.extend_from_slice(&off.to_le_bytes());
+                off += d.bytes.len() as u64;
+                fb.write_all(&d.bytes).map_err(|e| e.to_string())?;
+                for f in &d.feats {
+                    ff.write_all(&f.to_le_bytes()).map_err(|e| e.to_string())?;
+                }
+            }
+            starts.extend_from_slice(&off.to_le_bytes());
+            std::fs::write(format!("{out}.docs"), starts).map_err(|e| e.to_string())?;
+            eprintln!("exported {} docs, {} bytes, NP = {}", docs.len(), off, lorapack::pred::NP);
+        }
+        "eval" => {
+            // lorapack eval <file|dir>... --base base.ncb   (ideal code length, base model only, per file)
+            let base = Base::load(o.get("base").ok_or("--base required")?)?;
+            let mut files = vec![];
+            for p in &pos[1..] {
+                read_tree(Path::new(p), &mut files);
+            }
+            let bpb = report(&base, files, true);
+            eprintln!("  all          {bpb:.4} bits/byte");
         }
         "compress" | "decompress" => {
             if pos.len() < 3 {
