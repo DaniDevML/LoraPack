@@ -1,12 +1,14 @@
 #!/bin/bash
-# Decode the samples made by ci/make_samples.sh (possibly on another machine) and compare with the originals.
+# Decode the samples made by ci/make_samples.sh (possibly on another machine, another CPU architecture) and compare
+# the SHA-256 of each output with the original's, recorded by the encoding machine.
 set -eu
 bin=$(ls target/release/lorapack target/release/lorapack.exe 2>/dev/null | head -1)
 model=$(ls ci-model/*.ncb | head -1)
+sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 fail=0
-for pair in base:src/pred.rs adapters:README.md online:src/codec.rs; do
-  name=${pair%%:*}; src=${pair#*:}
+while read -r name want; do
   "$bin" decompress "ci-out/$name.ncz" "ci-out/$name.out" --base "$model"
-  if cmp -s "$src" "ci-out/$name.out"; then echo "OK   $name"; else echo "FAIL $name"; fail=1; fi
-done
+  got=$(sha "ci-out/$name.out")
+  if [ "$got" = "$want" ]; then echo "OK   $name"; else echo "FAIL $name (got $got, want $want)"; fail=1; fi
+done < ci-out/SHA256SUMS
 exit $fail
