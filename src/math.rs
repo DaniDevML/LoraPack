@@ -1,6 +1,14 @@
 //! Deterministic f32 kernels. Every reduction has a fixed association order so
 //! results are bit-identical on any x86-64 CPU (SSE2 or AVX2 path alike).
 
+/// AVX2 path available? `LORAPACK_NO_AVX2=1` forces the portable path (used to test that both paths agree bit for bit).
+#[cfg(target_arch = "x86_64")]
+fn use_avx2() -> bool {
+    use std::sync::OnceLock;
+    static F: OnceLock<bool> = OnceLock::new();
+    *F.get_or_init(|| std::is_x86_feature_detected!("avx2") && std::env::var_os("LORAPACK_NO_AVX2").is_none())
+}
+
 #[inline(always)]
 fn dot_impl(a: &[f32], b: &[f32]) -> f32 {
     let ca = a.chunks_exact(8);
@@ -38,7 +46,7 @@ pub fn matvec_acc(w: &[f32], cols: usize, x: &[f32], out: &mut [f32]) {
     debug_assert_eq!(x.len(), cols);
     #[cfg(target_arch = "x86_64")]
     {
-        if std::is_x86_feature_detected!("avx2") {
+        if use_avx2() {
             unsafe { return matvec_acc_avx2(w, cols, x, out) }
         }
     }
@@ -140,7 +148,7 @@ pub fn sparse_acc(wt: &[f32], n_out: usize, x: &[f32], out: &mut [f32]) {
     debug_assert_eq!(wt.len(), x.len() * n_out);
     #[cfg(target_arch = "x86_64")]
     {
-        if std::is_x86_feature_detected!("avx2") {
+        if use_avx2() {
             unsafe { return sparse_acc_avx2(wt, n_out, x, out) }
         }
     }
