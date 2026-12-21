@@ -25,59 +25,68 @@ with no adapters**, and keeps whichever output is smallest. If nothing beats the
 
 ## Results
 
-Everything below uses **public data only**, fixed train / validation / test splits, and a test set evaluated **once**,
-after the model and the search settings were frozen on the validation split. The base model (1.3 M parameters,
-5.3 MB) was trained on 220 MB of Wikipedia (enwik8), web text (C4) and Python (CodeParrot). All 84 test files
-were decompressed and compared byte-for-byte (0 failures). Sizes in bytes, lower is better; "zstd+D" is zstd
-with a 2.17 MB dictionary trained on the *same* training data.
+Everything below uses **public data only**, fixed train / validation / test splits that are disjoint by file and byte range (the test set was coded twice, see below), and a base model
+trained on 220 MB of Wikipedia (enwik8), web text (C4) and Python (CodeParrot). The base model (1.3 M parameters, 5.3 MB) is
+[released here](https://github.com/DaniDevML/LoraPack/releases/tag/base-v1). All 84 test files were decompressed and compared byte-for-byte
+(0 failures). Sizes in bytes, lower is better. Baselines run at their strongest settings: zstd uses `--ultra -22` (also with a 2.17 MB dictionary
+trained on the *same* training data, "zstd+D"), PPMd is 7-Zip 26.04 `-m0=PPMd -mx=9` (about 32 bytes of container per file).
 
-| Test suite | Raw | xz -9e | Brotli | zstd+D | **Lorapack** (base only) | **Lorapack** (+LoRA) | vs. best baseline |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| enwik8, last 5 MB *(held out from training)* | 5,000,000 | 1,453,944 | 1,402,922 | 1,393,271 | 1,049,303 | **1,045,826** | −24.9% |
-| C4 web text, 20 files *(held out)* | 745,573 | 283,320 | 239,270 | 226,896 | 176,481 | **176,481** | −22.2% |
-| Python, 22 files *(held out)* | 241,694 | 60,144 | 52,081 | 47,336 | 36,897 | **36,897** | −22.1% |
-| Canterbury corpus *(never seen)* | 2,810,784 | 493,168 | 490,662 | 497,093 | 1,964,496 | **458,780** | −6.5% |
-| Calgary corpus, 14 files *(never seen)* | 3,141,622 | 843,940 | 822,542 | 840,781 | 1,483,512 | **767,941** | −6.6% |
-| Silesia corpus, first 1 MiB of each file *(never seen)* | 12,582,912 | 4,147,532 | 4,199,624 | 4,411,276 | 10,477,073 | 4,683,490 | **+14.1%** (bzip2: 4,102,930) |
+| Test suite | Raw | xz -9e | Brotli | PPMd | zstd+D | **Lorapack** (base only) | **Lorapack** (+LoRA) | vs. best baseline |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| enwik8, last 5 MB *(held out from training)* | 5,000,000 | 1,453,944 | 1,402,922 | 1,288,872 | 1,393,186 | 1,049,464 | **1,046,108** | −18.8% (PPMd) |
+| C4 web text, 20 files *(held out)* | 745,573 | 283,320 | 239,270 | 251,070 | 226,896 | 176,591 | **176,591** | −22.2% (zstd+D) |
+| Python, 22 files *(held out)* | 241,694 | 60,144 | 52,081 | 64,104 | 47,329 | 36,985 | **36,985** | −21.9% (zstd+D) |
+| Canterbury corpus *(never seen)* | 2,810,784 | 493,168 | 490,662 | 575,290 | 496,988 | 893,221 | **457,762** | −6.7% (Brotli) |
+| Calgary corpus, 14 files *(never seen)* | 3,141,622 | 843,940 | 822,542 | 773,869 | 840,685 | 924,950 | **766,854** | −0.9% (PPMd) |
+| Silesia corpus, first 1 MiB of each file *(never seen)* | 12,582,912 | 4,147,532 | 4,199,624 | 3,916,915 | 4,410,085 | 5,631,378 | 4,585,973 | **+17.1%** (PPMd) |
 
-The benchmark corpora hide a split by data type. The model was trained on text and code only:
+The benchmark corpora hide a split by data type. The model was trained on text and code only. The split was made *after* seeing the first results,
+so read it as a description, not a tested hypothesis (`pic` is identical to `ptt5` and counted once):
 
 | Canterbury + Calgary + Silesia files | Files | Lorapack vs. best baseline (total) | Smallest on |
 |---|---:|---:|---:|
-| Text-like (prose, source, markup, dictionary, ...) | 23 | **−10.9%** (−16.5% vs. xz) | 20 of 23 |
-| Binary (executables, images, spreadsheet, database, PDF, ...) | 14 | **+22.8%** | 0 of 14 |
+| Text-like (prose, source, markup, dictionary, ...) | 23 | **−5.6%** (PPMd; −17.7% vs. xz) | 19 of 23 |
+| Binary (executables, images, spreadsheet, database, PDF, ...) | 13 | **+20.4%** (xz) | 0 of 13 |
+
+**Compared with the best published compressors, Lorapack is far behind.** Published figures (not run here; tar-based or other settings) put cmix at 546,128
+bytes on the 14 Calgary files and 291,395 on the 11 Canterbury files, and `paq8l -8` at 594,796 on `calgary.tar`: 22–36% smaller than Lorapack's
+766,854 and 457,762. See the paper, Table "published".
 
 Full per-file numbers, including every baseline, are in [`bench/results/`](bench/results) and in the appendix of the paper.
 
 ### What the per-file adapters do
 
-- **In distribution they add almost nothing.** 0.33% on the 1 MB enwik8 pieces, and the search never chose them for
-  any of the 42 smaller web/Python files: their size (about 250–6,000 bytes) is more than they save on a few KB of data.
-- **Out of distribution they matter.** On the 23 text-like benchmark files adapters were chosen for 19 and saved
-  0.4–52% per file (mean 11.9%), taking the base model from "about as good as xz" to clearly better than every baseline.
-  On binary data the base model alone is *worse than storing the file* (11.8 MB output for 9.8 MB input); adapters cut
-  that by 65%, which is still 23% above the best baseline.
-- **The adaptive predictors do most of the work.** On the validation split, hiding them from the network raises the loss
-  by 28%. Training on 10% of the data costs only 0.7%; model width and training length matter more.
+- **In distribution they add almost nothing.** 0.32% on the 1 MB enwik8 pieces, and the search never chose them for any of the 42 smaller web/Python
+  files: their size (about 250–6,000 bytes) is more than they save on a few KB of data.
+- **Out of distribution they matter.** On the 23 text-like benchmark files adapters were chosen for 19 and saved 0.3–41% per file (mean 10%).
+  On binary data they cut the base model's output by 26% (the base model alone is poor there), which is still 20% above the best baseline.
+- **Adapters learned while coding match transmitted ones.** Letting encoder and decoder both train the adapter online (nothing transmitted) gives
+  a total 0.2% smaller than transmitted adapters on the 23 text-like files and 1.8% smaller on the 13 binary files (fixed setting; the test-selected best of four is 0.1-0.8 points lower still). It is better on small files, where transmitted adapters never pay, and costs decode time.
+- **The adapter search is stable.** Three seeds on the enwik8 and text-like corpus files differ by at most 0.40% on the text-like corpus files (but one file, `nci`, varies by 6%) and 0.03% on enwik8 in total.
+- **The adaptive predictors do most of the work.** On the validation split, hiding them from the network raises the loss by 28%.
+  Training on 10% of the data costs only 0.7% for the 384-unit model; width and training length matter more.
+- **The escape.** Mixing the network with an adaptive order-0 model (fixed-share Bayesian weights) keeps the worst case near the order-0 entropy;
+  without it the base model alone was larger than the input on binary files. It costs about 0.02% on text.
 
 ### Read this before quoting the numbers
 
-- **The base model is not free.** The 5.3 MB base model is a shared prior both sides must already have, and its size is
-  not counted above. gzip/xz have no such prior; the zstd dictionary (2.17 MB, trained on the same data) is the fairer
-  comparison and is still smaller than the model.
-- **Not state of the art.** Context-mixing compressors (PAQ family, cmix) and NNCP were not benchmarked and are expected
-  to be strong.
+- **The base model is not free.** The 5.3 MB base model is a shared prior both sides must already have, and its size is not counted above.
+  The zstd dictionary (2.17 MB, trained on the same data) is the closest comparison and is still smaller than the model.
+- **Not state of the art.** PAQ-family compressors and cmix were not run here (published figures above are much smaller).
 - **Text and code only.** The model loses to every baseline on binary data.
-- **Single runs.** One training run per configuration and one measurement per file; no variance estimates.
-- **Some overlap with training remains** in the in-distribution suites (5–6% of 32-byte windows for enwik8 and Python,
-  mostly boilerplate). Three test and seven validation Python files that shared more than 20% of their windows with
-  training files were removed first. The benchmark corpora overlap by under 0.2%. See `bench/results/overlap_*.tsv`.
-- **One smoke test touched the test data:** a base-only run of an intermediate model on Canterbury, to check the benchmark
-  script. No decision was based on it.
-- **Silesia is truncated** to the first 1 MiB of each file (neural decoding of 211 MB is impractical), and the Canterbury
-  and Calgary archives came from the Internet Archive's copy because the corpus site was down (member sizes verified).
-- **Speed.** Decoding is about 82 KB/s on one core of an Intel i7-8700 (slower on binary data). Compression with the adapter
-  search takes minutes per MB.
+- **One training run.** One base model; the adapter search was repeated with three seeds on a subset.
+- **The test set was coded twice.** The first run (commit `c91c229`) led to the escape, a CRC-32, stronger baselines (zstd -22, PPMd), the
+  capped "base only" column and the online mode. Several choices were therefore made after seeing test results; the paper lists them
+  ("Choices made after seeing test results"), including that the online mode's per-file best-of-four is selected on the test files.
+- **Some overlap with training remains** in the in-distribution suites (5–6% of 32-byte windows for enwik8 and Python, mostly boilerplate).
+  Three test and seven validation Python files that shared more than 20% of their windows with training files were removed first. The benchmark
+  corpora overlap by under 0.2%. See `bench/results/overlap_*.tsv`.
+- **Silesia is truncated** to the first 1 MiB of each file (neural decoding of 211 MB is impractical), and the Canterbury and Calgary archives
+  came from the Internet Archive's copy because the corpus site was down (member sizes verified).
+- **Speed.** Decoding is about 77-81 KB/s on one core of an Intel i7-8700 (slower on binary data and in online mode). Compression with the
+  adapter search takes minutes per MB.
+- **Cross-machine decoding.** CI encodes samples on x86-64 Linux and decodes them on Windows, macOS (arm64), Linux aarch64 and a forced portable
+  x86-64 path, in all three modes. This is evidence for a few small files, not a proof for every file.
 
 The accompanying paper discusses all of this in detail: [`paper/paper.pdf`](paper/paper.pdf).
 
@@ -92,10 +101,13 @@ The accompanying paper discusses all of this in detail: [`paper/paper.pdf`](pape
 - **Adapter cost.** Adapters are quantized (4–6 bits per weight), arithmetic-coded, and stored in the file, so the
   encoder only uses them when they pay for themselves.
 - **Coding.** 64-bit range coder driven by the model's probabilities, with a floor on every symbol's probability so
-  any byte stays encodable.
+  any byte stays encodable. The probabilities are mixed with an adaptive order-0 model (fixed-share Bayesian weights), which bounds the
+  worst case on data the network does not know. Every file stores the CRC-32 of the original, checked on decode.
+- **Online adaptation (optional).** `--online rank:mask:lr:every` learns the adapter *while coding* instead of transmitting it; the decoder
+  repeats the training (about 14x slower decoding).
 - **Determinism.** Encoder and decoder must compute identical floating-point results. The code uses fixed
-  summation orders, its own `exp`, no fast-math, and no threading in the decoder. This has been tested on one
-  machine only; cross-machine decoding is untested.
+  summation orders, its own `exp`, no fast-math, and no threading in the decoder. CI decodes files encoded on x86-64 Linux on Windows, macOS (arm64),
+  Linux aarch64 and a forced portable x86-64 path (`LORAPACK_NO_AVX2=1`), in all three modes.
 - **GPU for training only.** `tools/gpu_train.py` (Numba/CUDA) trains the same model about 5× faster than the CPU
   trainer on a GTX 1060. Coding is deliberately CPU-only: bit-exact decoding needs fixed-order arithmetic, which GPU floating
   point does not guarantee, and one byte at a time a GPU is slower for a model this small.
@@ -139,6 +151,12 @@ or on the CPU (several times slower):
 
 `lorapack eval <files> --base base.ncb` prints the ideal code length (bits/byte) per file and per suite.
 
+**Or download the model used in the paper** (SHA-256 in `bench/results/base_sha256.txt`):
+
+```bash
+curl -L -o base.ncb https://github.com/DaniDevML/LoraPack/releases/download/base-v1/lorapack_base_h768.ncb
+```
+
 **3. Compress** (the sender), searching adapter ranks/layers/bit-widths and keeping the smallest result:
 
 ```bash
@@ -146,7 +164,7 @@ or on the CPU (several times slower):
     --ranks 0,1,2 --masks 4,7 --qbits 4,5,6 --epochs 15
 ```
 
-`--ranks 0` is the base-only candidate (it is always worth including); `--masks` is a bitmask of adapted layers
+`--ranks 0` is the base-only candidate (it is always worth including); `--seed N` varies the adapter initialisation; `--masks` is a bitmask of adapted layers
 (1 = first, 2 = second, 4 = output).
 
 **4. Decompress** (the receiver, with the same `base.ncb`):
@@ -165,8 +183,8 @@ BASE=base.ncb ZDICT_SMALL=small.dict ZDICT_LARGE=large.dict bench/run_all.sh /pa
 python bench/make_tables.py bench/results paper/generated      # then build paper/paper.tex
 ```
 
-The model that produced the results above is not committed; its SHA-256 is in
-[`bench/results/base_sha256.txt`](bench/results/base_sha256.txt) and the training logs are in
+The model that produced the results above is the [`base-v1` release](https://github.com/DaniDevML/LoraPack/releases/tag/base-v1);
+its SHA-256 is in [`bench/results/base_sha256.txt`](bench/results/base_sha256.txt) and the training logs are in
 [`bench/results/logs/`](bench/results/logs). Training is seeded, but the GPU trainer's atomic additions make it
 non-bit-reproducible, so a retrained model will differ slightly.
 
@@ -183,6 +201,8 @@ non-bit-reproducible, so a retrained model will differ slightly.
 | `examples/overlap.rs` | Contamination check: share of each evaluation file's 32-byte windows found in the training data |
 | `bench/prepare_data.py` | Downloads the public datasets and builds the train / validation / test splits |
 | `bench/drop_near_duplicates.py` | Removes evaluation files that are near-duplicates of training data |
+| `bench/bench_online.sh` | Online-adaptation benchmark (first configuration fixed in advance; the rest is a test-selected grid) |
+| `ci/`, `.github/workflows/ci.yml` | Unit tests on four platforms and the cross-machine decode test with the released model |
 | `bench/bench.sh`, `run_all.sh` | Benchmark against gzip, bzip2, xz, zstd (+dictionaries) and Brotli, with round-trip verification |
 | `bench/summarize.py`, `make_tables.py` | Aggregate the per-file TSVs; generate the paper's tables |
 | `bench/results/` | Raw per-file results, contamination tables, training logs, validation experiments |
@@ -195,8 +215,8 @@ This is a research prototype.
 - Both parties must hold a bit-identical base model; there is no model distribution mechanism.
 - Decoding is slow and sequential by nature of the method.
 - The base model only knows text and code; binary formats and already-compressed data are handled badly.
-- Cross-machine determinism of the CPU coder is untested.
-- Training used one seed per configuration; differences of a fraction of a percent between models are not meaningful.
+- Cross-machine determinism is tested in CI on a few small files, not on every file.
+- One base-model training run per configuration; differences of about 1% between models are not meaningful.
 
 ## License
 

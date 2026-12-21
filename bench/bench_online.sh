@@ -21,7 +21,11 @@ trap 'rm -rf "$tmp"' EXIT
 hdr="suite\tfile\traw\tbase_only"
 for i in $(seq 1 "$n_cfg"); do hdr="$hdr\tonline_$i"; done
 printf "$hdr\tok\tt_compress\n" > "$out"
+shard_i=${SHARD_I:-0}; shard_n=${SHARD_N:-1}   # SHARD_I/SHARD_N: process every shard_n-th file (compression here is single-threaded)
+idx=0
 for f in "$dir"/*; do
+  idx=$((idx + 1))
+  [ $((idx % shard_n)) -eq "$shard_i" ] || continue
   rm -f "$tmp/c" "$tmp/d" "$tmp/log"
   n=$(wc -c < "$f" | tr -d ' ')
   ok=ok

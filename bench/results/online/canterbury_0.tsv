@@ -1,0 +1,6 @@
+suite	file	raw	base_only	online_1	online_2	online_3	online_4	ok	t_compress
+canterbury	asyoulik.txt	125179	36185	34003	34404	33989	34893	ok	110
+canterbury	fields.c	11150	2515	2394	2478	2350	2438	ok	14
+canterbury	kennedy.xls	1029744	460133	94110	113547	98729	361250	ok	3738
+canterbury	plrabn12.txt	481861	157661	132864	134101	133527	138397	ok	416
+canterbury	sum	38240	16447	15981	16234	14657	16645	ok	34

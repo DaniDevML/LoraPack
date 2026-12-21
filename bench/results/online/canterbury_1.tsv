@@ -1,0 +1,7 @@
+suite	file	raw	base_only	online_1	online_2	online_3	online_4	ok	t_compress
+canterbury	alice29.txt	152089	41857	37800	38798	37749	39005	ok	155
+canterbury	cp.html	24603	6599	6158	6360	6057	6258	ok	23
+canterbury	grammar.lsp	3721	1039	996	1035	953	986	ok	4
+canterbury	lcet10.txt	426754	95808	87670	88441	87954	88898	ok	455
+canterbury	ptt5	513216	73756	60634	65770	60468	72420	ok	525
+canterbury	xargs.1	4227	1221	1203	1222	1180	1200	ok	4

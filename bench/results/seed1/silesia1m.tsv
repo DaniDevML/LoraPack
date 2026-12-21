@@ -1,0 +1,6 @@
+suite	file	raw	gzip	bzip2	xz	zstd	zstd_dict_small	zstd_dict_large	brotli	ppmd	lp_base	lp_base_uncapped	lp_best	ok	t_compress	t_decompress
+silesia1m	dickens.1m	1048576	0	0	0	0	0	0	0	0	277952	277952	240744	ok	1017.2	40.21
+silesia1m	nci.1m	1048576	0	0	0	0	0	0	0	0	73240	73240	55523	ok	2244.3	31.37
+silesia1m	samba.1m	1048576	0	0	0	0	0	0	0	0	301026	301026	281378	ok	801.5	38.71
+silesia1m	webster.1m	1048576	0	0	0	0	0	0	0	0	253721	253721	197503	ok	1277.6	34.00
+silesia1m	xml.1m	1048576	0	0	0	0	0	0	0	0	121689	121689	102269	ok	1307.0	23.59

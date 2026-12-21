@@ -1,0 +1,11 @@
+suite	file	raw	gzip	bzip2	xz	zstd	zstd_dict_small	zstd_dict_large	brotli	ppmd	lp_base	lp_base_uncapped	lp_best	ok	t_compress	t_decompress
+calgary	bib	111261	0	0	0	0	0	0	0	0	24951	24951	23000	ok	749.0	4.91
+calgary	book1	768771	0	0	0	0	0	0	0	0	218399	218399	208214	ok	762.8	25.34
+calgary	book2	610856	0	0	0	0	0	0	0	0	141072	141072	134545	ok	697.2	16.64
+calgary	news	377109	0	0	0	0	0	0	0	0	98435	98435	94278	ok	1067.4	5.75
+calgary	paper1	53161	0	0	0	0	0	0	0	0	13568	13568	13534	ok	98.4	1.29
+calgary	paper2	82199	0	0	0	0	0	0	0	0	19576	19576	19378	ok	197.0	1.85
+calgary	progc	39611	0	0	0	0	0	0	0	0	10747	10747	10747	ok	99.4	0.64
+calgary	progl	71646	0	0	0	0	0	0	0	0	14757	14757	13429	ok	227.9	1.63
+calgary	progp	49379	0	0	0	0	0	0	0	0	10404	10404	9991	ok	169.0	1.14
+calgary	trans	93695	0	0	0	0	0	0	0	0	28173	28173	16633	ok	239.1	1.65

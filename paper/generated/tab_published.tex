@@ -1,0 +1,20 @@
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Compressor (per file, measured here) & Calgary & Canterbury \\
+\midrule
+Lorapack +LoRA & 766,854 & 457,762 \\
+LP base & 924,950 & 893,221 \\
+PPMd (7-Zip) & 773,869 & 575,290 \\
+xz & 843,940 & 493,168 \\
+brotli & 822,542 & 490,662 \\
+bzip2 & 828,347 & 542,710 \\
+gzip & 1,017,625 & 730,732 \\
+\midrule
+Published, not run here & & \\
+cmix, sum of per-file sizes$^{a}$ & 546,128 & 291,395 \\
+cmix, \tool{calgary.tar}$^{a}$ & 534,512 & --- \\
+paq8l -8, \tool{calgary.tar}$^{b}$ & 594,796 & --- \\
+ppmd -m256 -o10 -r1, \tool{calgary.tar}$^{b}$ & 756,106 & --- \\
+bzip2 -9, \tool{calgary.tar}$^{b}$ & 860,097 & --- \\
+\bottomrule
+\end{tabular}
