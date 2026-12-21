@@ -1,10 +1,14 @@
 //! Container format, LoRA quantisation and the model-driven arithmetic coder.
 //!
-//! File = "NCz" | mode
-//!   mode 0: raw bytes follow (incompressible input)
-//!   mode 1: base-fingerprint u32 | len varint | rank u8 | qbits u8 | layer-mask u8
+//! File = "NCz" | mode | crc32 of the original (u32 LE) | ...
+//!   mode 0: raw bytes follow (incompressible input; output is the input + 8 bytes)
+//!   mode 2: base-fingerprint u32 | len varint | rank u8 | qbits u8 | layer-mask u8
 //!           [rank>0: one f32 scale per non-empty tensor | lora_len varint | quantised LoRA (range coded)]
-//!           payload (range coded with the base+LoRA model)
+//!           payload (range coded with the base+LoRA model, mixed with an order-0 escape model)
+//!   mode 3: base-fingerprint u32 | len varint | rank u8 | layer-mask u8 | every u8 | lr f32 LE
+//!           payload; the LoRA is *not* transmitted: encoder and decoder both start from the same seeded
+//!           adapter and update it by Adam after every `every` coded bytes ("online adaptation")
+//! The decoder recomputes the CRC-32 of its output and refuses a mismatch.
 
 use crate::model::*;
 use crate::pred::{Predictors, NP};
@@ -34,6 +38,31 @@ fn get_varint(b: &[u8], pos: &mut usize) -> Result<u64, String> {
             return Err("bad varint".into());
         }
     }
+}
+
+/// CRC-32 (IEEE 802.3, reflected, as in zlib/PNG).
+pub fn crc32(data: &[u8]) -> u32 {
+    const fn table() -> [u32; 256] {
+        let mut t = [0u32; 256];
+        let mut i = 0;
+        while i < 256 {
+            let mut c = i as u32;
+            let mut k = 0;
+            while k < 8 {
+                c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+                k += 1;
+            }
+            t[i] = c;
+            i += 1;
+        }
+        t
+    }
+    const T: [u32; 256] = table();
+    let mut c = !0u32;
+    for &b in data {
+        c = T[((c ^ b as u32) & 0xff) as usize] ^ (c >> 8);
+    }
+    !c
 }
 
 pub struct Quantized {
@@ -105,58 +134,209 @@ fn decode_lora(cfg: Config, rank: usize, mask: u8, qbits: u8, scales: [f32; 6], 
     dequantize(cfg, &qz)
 }
 
-pub fn encode_stream(base: &Base, lora: Option<&Lora>, data: &[u8]) -> Vec<u8> {
-    let mut s = Scratch::new(base.cfg, lora.map_or(1, |l| l.rank));
+// ------------------------------------------------------------------------------------------------
+// Escape: a fixed-share Bayesian mixture of the network and an adaptive order-0 byte model.
+//
+// If the network is confidently wrong (data unlike its training data) its cost per byte is unbounded
+// (limited only by the 2^-22 probability floor). Mixing in an order-0 model with a Bayesian weight keeps
+// the total cost within about log2(1/prior) bits of the better of the two, so the worst case is the
+// order-0 entropy (at most about 8 bits per byte) instead of the network's. The fixed share alpha lets the
+// weight recover when the data changes character. Everything is f64 +, -, *, / and floor, which are
+// exactly reproducible; the constants below were fixed before any test data was evaluated.
+
+const ESC_ALPHA: f64 = 1.0 / 1024.0; // fixed share per byte
+const ESC_PRIOR_Q: f64 = 1.0 / 64.0; // initial weight of the order-0 model
+const ESC_INC: u64 = 16; // count increment of the order-0 model (initial counts are 1)
+
+struct Escape {
+    counts: [u64; 256],
+    n: u64,
+    wm: f64, // weight of the network; the order-0 model has 1 - wm
+}
+
+impl Escape {
+    fn new() -> Self {
+        Escape { counts: [1; 256], n: 256, wm: 1.0 - ESC_PRIOR_Q }
+    }
+
+    /// Mixed cumulative frequencies from the network's (cum_in, total_in); returns the total.
+    fn mix(&self, cum_in: &[u32; 257], total_in: u32, out: &mut [u32; 257]) -> u32 {
+        let scale = (TOT - 256) as f64;
+        let (wm, wq) = (self.wm, 1.0 - self.wm);
+        let inv_t = 1.0 / total_in as f64;
+        let inv_n = 1.0 / self.n as f64;
+        out[0] = 0;
+        for i in 0..256 {
+            let pm = (cum_in[i + 1] - cum_in[i]) as f64 * inv_t;
+            let q = self.counts[i] as f64 * inv_n;
+            let p = wm * pm + wq * q;
+            out[i + 1] = out[i] + 1 + (p * scale) as u32;
+        }
+        out[256]
+    }
+
+    fn update(&mut self, b: usize, cum_in: &[u32; 257], total_in: u32) {
+        let pm = (cum_in[b + 1] - cum_in[b]) as f64 / total_in as f64;
+        let q = self.counts[b] as f64 / self.n as f64;
+        let a = self.wm * pm;
+        let c = (1.0 - self.wm) * q;
+        let w = a / (a + c);
+        self.wm = w * (1.0 - ESC_ALPHA) + ESC_ALPHA * 0.5;
+        self.counts[b] += ESC_INC;
+        self.n += ESC_INC;
+    }
+}
+
+// ------------------------------------------------------------------------------------------------
+// Online adaptation: the adapter is learned while coding and never transmitted.
+
+const ONLINE_SEED: u64 = 0x0A11_CE5E_ED01;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OnlineCfg {
+    pub rank: usize,
+    pub mask: u8,
+    /// Adam step after this many coded bytes (gradients are averaged over them)
+    pub every: u8,
+    pub lr: f32,
+}
+
+struct Online {
+    lora: Lora,
+    cfg: OnlineCfg,
+    g: Vec<f32>,
+    m: Vec<f32>,
+    v: Vec<f32>,
+    pend: usize,
+    b1t: f32,
+    b2t: f32,
+}
+
+impl Online {
+    fn new(base: &Base, cfg: OnlineCfg) -> Online {
+        let lora = Lora::random(base.cfg, cfg.rank, cfg.mask, ONLINE_SEED);
+        let n = lora.p.len();
+        Online { lora, cfg, g: vec![0.0; n], m: vec![0.0; n], v: vec![0.0; n], pend: 0, b1t: 1.0, b2t: 1.0 }
+    }
+
+    /// Learn from the byte just coded (`ctx` = the tokens the prediction was made from, `s` holds that forward pass).
+    fn observe(&mut self, base: &Base, ctx: &[u16], target: usize, s: &mut Scratch) {
+        backward_from_forward(base, Some(&self.lora), ctx, target, s, None, Some(&mut self.g));
+        self.pend += 1;
+        if self.pend < self.cfg.every as usize {
+            return;
+        }
+        let inv = 1.0 / self.pend as f32;
+        self.b1t *= 0.9;
+        self.b2t *= 0.999;
+        let (c1, c2) = (1.0 - self.b1t, 1.0 - self.b2t);
+        for i in 0..self.g.len() {
+            let g = self.g[i] * inv;
+            self.m[i] = 0.9 * self.m[i] + 0.1 * g;
+            self.v[i] = 0.999 * self.v[i] + 0.001 * g * g;
+            self.lora.p[i] -= self.cfg.lr * (self.m[i] / c1) / ((self.v[i] / c2).sqrt() + 1e-8);
+            self.g[i] = 0.0;
+        }
+        self.pend = 0;
+    }
+}
+
+/// How the model is adapted to the file while coding.
+pub enum Adapt<'a> {
+    None,
+    /// transmitted adapters (already dequantized)
+    Fixed(&'a Lora),
+    Online(OnlineCfg),
+}
+
+fn rank_of(a: &Adapt) -> usize {
+    match a {
+        Adapt::None => 1,
+        Adapt::Fixed(l) => l.rank,
+        Adapt::Online(c) => c.rank,
+    }
+}
+
+pub fn encode_stream(base: &Base, ad: Adapt, data: &[u8]) -> Vec<u8> {
+    let mut s = Scratch::new(base.cfg, rank_of(&ad));
     let mut ctx = vec![0u16; base.cfg.slots()];
     let mut feats = [0u16; NP];
     let mut pr = Predictors::new(data.len());
-    let mut cum = [0u32; 257];
+    let (mut cum, mut mixed) = ([0u32; 257], [0u32; 257]);
+    let mut esc = Escape::new();
+    let mut online = if let Adapt::Online(c) = &ad { Some(Online::new(base, *c)) } else { None };
+    let fixed = if let Adapt::Fixed(l) = &ad { Some(*l) } else { None };
     let mut e = Encoder::new();
     for t in 0..data.len() {
         pr.predict(&data[..t], &mut feats);
         make_tokens(data, t, base.cfg.k, &feats, &mut ctx);
-        forward(base, lora, &ctx, &mut s);
-        let total = cum_freqs(&s.lg, &mut cum);
+        forward(base, online.as_ref().map(|o| &o.lora).or(fixed), &ctx, &mut s);
+        let tin = cum_freqs(&s.lg, &mut cum);
+        let total = esc.mix(&cum, tin, &mut mixed);
         let b = data[t] as usize;
-        e.encode(cum[b], cum[b + 1] - cum[b], total);
+        e.encode(mixed[b], mixed[b + 1] - mixed[b], total);
+        esc.update(b, &cum, tin);
+        if let Some(o) = online.as_mut() {
+            o.observe(base, &ctx, b, &mut s);
+        }
         pr.update(&data[..t + 1]);
     }
     e.finish()
 }
 
-pub fn decode_stream(base: &Base, lora: Option<&Lora>, payload: &[u8], n: usize) -> Vec<u8> {
-    let mut s = Scratch::new(base.cfg, lora.map_or(1, |l| l.rank));
+pub fn decode_stream(base: &Base, ad: Adapt, payload: &[u8], n: usize) -> Vec<u8> {
+    let mut s = Scratch::new(base.cfg, rank_of(&ad));
     let mut ctx = vec![0u16; base.cfg.slots()];
     let mut feats = [0u16; NP];
     let mut pr = Predictors::new(n);
-    let mut cum = [0u32; 257];
+    let (mut cum, mut mixed) = ([0u32; 257], [0u32; 257]);
+    let mut esc = Escape::new();
+    let mut online = if let Adapt::Online(c) = &ad { Some(Online::new(base, *c)) } else { None };
+    let fixed = if let Adapt::Fixed(l) = &ad { Some(*l) } else { None };
     let mut out: Vec<u8> = Vec::with_capacity(n);
     let mut d = Decoder::new(payload);
     for t in 0..n {
         pr.predict(&out, &mut feats);
         make_tokens(&out, t, base.cfg.k, &feats, &mut ctx);
-        forward(base, lora, &ctx, &mut s);
-        let total = cum_freqs(&s.lg, &mut cum);
+        forward(base, online.as_ref().map(|o| &o.lora).or(fixed), &ctx, &mut s);
+        let tin = cum_freqs(&s.lg, &mut cum);
+        let total = esc.mix(&cum, tin, &mut mixed);
         let target = d.target(total);
-        let sym = cum.partition_point(|&c| c <= target) - 1;
-        d.consume(cum[sym], cum[sym + 1] - cum[sym]);
+        let sym = mixed.partition_point(|&c| c <= target) - 1;
+        d.consume(mixed[sym], mixed[sym + 1] - mixed[sym]);
+        esc.update(sym, &cum, tin);
+        if let Some(o) = online.as_mut() {
+            o.observe(base, &ctx, sym, &mut s);
+        }
         out.push(sym as u8);
         pr.update(&out);
     }
     out
 }
 
-fn pack(base: &Base, n: usize, lora: Option<(&Quantized, &Lora)>, payload: &[u8]) -> Vec<u8> {
+fn header(mode: u8, crc: u32, base: &Base, n: usize) -> Vec<u8> {
     let mut o = b"NCz".to_vec();
-    o.push(1);
-    o.extend_from_slice(&base.fingerprint().to_le_bytes());
-    put_varint(&mut o, n as u64);
+    o.push(mode);
+    o.extend_from_slice(&crc.to_le_bytes());
+    if mode != 0 {
+        o.extend_from_slice(&base.fingerprint().to_le_bytes());
+        put_varint(&mut o, n as u64);
+    }
+    o
+}
+
+fn pack_raw(data: &[u8]) -> Vec<u8> {
+    let mut o = b"NCz".to_vec();
+    o.push(0);
+    o.extend_from_slice(&crc32(data).to_le_bytes());
+    o.extend_from_slice(data);
+    o
+}
+
+fn pack(base: &Base, data: &[u8], lora: Option<(&Quantized, &Lora)>, payload: &[u8]) -> Vec<u8> {
+    let mut o = header(2, crc32(data), base, data.len());
     match lora {
-        None => {
-            o.push(0);
-            o.push(0);
-            o.push(0);
-        }
+        None => o.extend_from_slice(&[0, 0, 0]),
         Some((qz, l)) => {
             o.push(qz.rank as u8);
             o.push(qz.qbits);
@@ -175,6 +355,14 @@ fn pack(base: &Base, n: usize, lora: Option<(&Quantized, &Lora)>, payload: &[u8]
     o
 }
 
+fn pack_online(base: &Base, data: &[u8], c: &OnlineCfg, payload: &[u8]) -> Vec<u8> {
+    let mut o = header(3, crc32(data), base, data.len());
+    o.extend_from_slice(&[c.rank as u8, c.mask, c.every]);
+    o.extend_from_slice(&c.lr.to_le_bytes());
+    o.extend_from_slice(payload);
+    o
+}
+
 pub struct EncOpts {
     /// ranks to try; 0 means "base model only, no adapters"
     pub ranks: Vec<usize>,
@@ -185,16 +373,16 @@ pub struct EncOpts {
     pub batch: usize,
     pub lr: f32,
     pub l1: f32,
+    /// added to the adapter-initialisation seed (the search is repeated with different seeds to measure its variance)
+    pub seed: u64,
+    /// online-adaptation candidates (adapters learned while coding, not transmitted)
+    pub online: Vec<OnlineCfg>,
     pub verbose: bool,
 }
 
 pub fn compress(base: &Base, data: &[u8], o: &EncOpts) -> Vec<u8> {
-    let mut best: Vec<u8> = {
-        let mut r = b"NCz".to_vec();
-        r.push(0);
-        r.extend_from_slice(data);
-        r
-    };
+    let mut best: Vec<u8> = pack_raw(data);
+    let raw_len = best.len();
     let mut consider = |cand: Vec<u8>, what: &str| {
         if o.verbose {
             eprintln!("  candidate {what}: {} bytes", cand.len());
@@ -203,84 +391,132 @@ pub fn compress(base: &Base, data: &[u8], o: &EncOpts) -> Vec<u8> {
             best = cand;
         }
     };
+    if o.verbose {
+        eprintln!("  candidate raw: {raw_len} bytes");
+    }
     for &rank in &o.ranks {
         if rank == 0 {
-            let p = encode_stream(base, None, data);
-            consider(pack(base, data.len(), None, &p), "base only");
+            let p = encode_stream(base, Adapt::None, data);
+            consider(pack(base, data, None, &p), "base only");
             continue;
         }
         for &mask in &o.masks {
-            let t = TuneOpts { rank, mask, epochs: o.epochs, batch: o.batch, lr: o.lr, l1: o.l1, seed: 1234 + rank as u64, verbose: o.verbose };
+            let t = TuneOpts { rank, mask, epochs: o.epochs, batch: o.batch, lr: o.lr, l1: o.l1, seed: 1234 + rank as u64 + 1000 * o.seed, verbose: o.verbose };
             let lora = finetune(base, data, &t);
             for &qb in &o.qbits {
                 let qz = quantize(&lora, qb);
                 let dq = dequantize(base.cfg, &qz); // the encoder must code with exactly what the decoder will see
-                let p = encode_stream(base, Some(&dq), data);
-                let full = pack(base, data.len(), Some((&qz, &dq)), &p);
+                let p = encode_stream(base, Adapt::Fixed(&dq), data);
+                let full = pack(base, data, Some((&qz, &dq)), &p);
                 let what = format!("rank {rank} mask {mask} q{qb}: adapters {} B + payload {} B", full.len() - p.len(), p.len());
                 consider(full, &what);
             }
         }
     }
+    for c in &o.online {
+        let p = encode_stream(base, Adapt::Online(*c), data);
+        let what = format!("online rank {} mask {} every {} lr {}", c.rank, c.mask, c.every, c.lr);
+        consider(pack_online(base, data, c, &p), &what);
+    }
     best
 }
 
 pub fn decompress(base: &Base, b: &[u8]) -> Result<Vec<u8>, String> {
-    if b.len() < 4 || &b[..3] != b"NCz" {
+    if b.len() < 8 || &b[..3] != b"NCz" {
         return Err("not an NCz file".into());
     }
-    if b[3] == 0 {
-        return Ok(b[4..].to_vec());
-    }
-    if b[3] != 1 {
-        return Err("unknown mode".into());
-    }
-    let mut pos = 4;
-    let fp = u32::from_le_bytes(b.get(pos..pos + 4).ok_or("truncated")?.try_into().unwrap());
-    pos += 4;
-    if fp != base.fingerprint() {
-        return Err("base model mismatch (file was made with a different base model)".into());
-    }
-    let n = get_varint(b, &mut pos)? as usize;
-    let rank = *b.get(pos).ok_or("truncated")? as usize;
-    let qbits = *b.get(pos + 1).ok_or("truncated")?;
-    let mask = *b.get(pos + 2).ok_or("truncated")?;
-    pos += 3;
-    let lora = if rank > 0 {
-        if !(2..=8).contains(&qbits) {
-            return Err("bad qbits".into());
-        }
-        let mut scales = [0f32; 6];
-        for (ti, &(_, len)) in Lora::zeros(base.cfg, rank, mask).tensors().iter().enumerate() {
-            if len > 0 {
-                scales[ti] = f32::from_le_bytes(b.get(pos..pos + 4).ok_or("truncated")?.try_into().unwrap());
-                pos += 4;
+    let mode = b[3];
+    let crc = u32::from_le_bytes(b[4..8].try_into().unwrap());
+    let out = match mode {
+        0 => b[8..].to_vec(),
+        2 | 3 => {
+            let mut pos = 8;
+            let fp = u32::from_le_bytes(b.get(pos..pos + 4).ok_or("truncated")?.try_into().unwrap());
+            pos += 4;
+            if fp != base.fingerprint() {
+                return Err("base model mismatch (file was made with a different base model)".into());
+            }
+            let n = get_varint(b, &mut pos)? as usize;
+            if mode == 3 {
+                let h = b.get(pos..pos + 7).ok_or("truncated")?;
+                let c = OnlineCfg { rank: h[0] as usize, mask: h[1], every: h[2], lr: f32::from_le_bytes(h[3..7].try_into().unwrap()) };
+                if c.rank == 0 || c.rank > 64 || c.every == 0 {
+                    return Err("bad online parameters".into());
+                }
+                decode_stream(base, Adapt::Online(c), &b[pos + 7..], n)
+            } else {
+                let rank = *b.get(pos).ok_or("truncated")? as usize;
+                let qbits = *b.get(pos + 1).ok_or("truncated")?;
+                let mask = *b.get(pos + 2).ok_or("truncated")?;
+                pos += 3;
+                let lora = if rank > 0 {
+                    if !(2..=8).contains(&qbits) {
+                        return Err("bad qbits".into());
+                    }
+                    let mut scales = [0f32; 6];
+                    for (ti, &(_, len)) in Lora::zeros(base.cfg, rank, mask).tensors().iter().enumerate() {
+                        if len > 0 {
+                            scales[ti] = f32::from_le_bytes(b.get(pos..pos + 4).ok_or("truncated")?.try_into().unwrap());
+                            pos += 4;
+                        }
+                    }
+                    let ll = get_varint(b, &mut pos)? as usize;
+                    let lb = b.get(pos..pos + ll).ok_or("truncated lora")?;
+                    pos += ll;
+                    Some(decode_lora(base.cfg, rank, mask, qbits, scales, lb))
+                } else {
+                    None
+                };
+                let ad = lora.as_ref().map_or(Adapt::None, Adapt::Fixed);
+                decode_stream(base, ad, &b[pos..], n)
             }
         }
-        let ll = get_varint(b, &mut pos)? as usize;
-        let lb = b.get(pos..pos + ll).ok_or("truncated lora")?;
-        pos += ll;
-        Some(decode_lora(base.cfg, rank, mask, qbits, scales, lb))
-    } else {
-        None
+        1 => return Err("file uses the old format (version 1); recompress it".into()),
+        _ => return Err("unknown mode".into()),
     };
-    Ok(decode_stream(base, lora.as_ref(), &b[pos..], n))
+    if crc32(&out) != crc {
+        return Err("checksum mismatch: the decoded data is not the original (corrupt file or different machine arithmetic)".into());
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn roundtrip_all_modes() {
+    fn small_base() -> Base {
         let cfg = Config { k: 4, d: 4, h: 16 };
         let mut base = Base::random(cfg, 3);
         base.build_table();
+        base
+    }
+
+    #[test]
+    fn crc32_known_value() {
+        assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
+        assert_eq!(crc32(b""), 0);
+    }
+
+    #[test]
+    fn roundtrip_all_modes() {
+        let base = small_base();
+        let cfg = base.cfg;
         let mut data = Vec::new();
         for i in 0..600 {
             data.extend_from_slice(format!("line {} of the test\n", i % 17).as_bytes());
         }
-        let o = EncOpts { ranks: vec![0, 2, 4], masks: vec![7, 4], qbits: vec![4, 8], epochs: 3, batch: 64, lr: 5e-3, l1: 0.0, verbose: false };
+        let o = EncOpts {
+            ranks: vec![0, 2, 4],
+            masks: vec![7, 4],
+            qbits: vec![4, 8],
+            epochs: 3,
+            batch: 64,
+            lr: 5e-3,
+            l1: 0.0,
+            seed: 0,
+            online: vec![OnlineCfg { rank: 2, mask: 7, every: 4, lr: 3e-3 }],
+            verbose: false,
+        };
         let c = compress(&base, &data, &o);
         assert!(c.len() < data.len());
         assert_eq!(decompress(&base, &c).unwrap(), data);
@@ -289,13 +525,51 @@ mod tests {
         for qb in [3u8, 6, 8] {
             let qz = quantize(&lora, qb);
             let dq = dequantize(cfg, &qz);
-            let p = encode_stream(&base, Some(&dq), &data);
-            let f = pack(&base, data.len(), Some((&qz, &dq)), &p);
+            let p = encode_stream(&base, Adapt::Fixed(&dq), &data);
+            let f = pack(&base, &data, Some((&qz, &dq)), &p);
             assert_eq!(decompress(&base, &f).unwrap(), data, "qbits {qb}");
+        }
+        for oc in [OnlineCfg { rank: 1, mask: 4, every: 1, lr: 1e-2 }, OnlineCfg { rank: 3, mask: 7, every: 16, lr: 3e-3 }] {
+            let p = encode_stream(&base, Adapt::Online(oc), &data);
+            assert_eq!(decompress(&base, &pack_online(&base, &data, &oc, &p)).unwrap(), data, "{oc:?}");
         }
         // empty and random inputs
         assert_eq!(decompress(&base, &compress(&base, &[], &o)).unwrap(), Vec::<u8>::new());
         let rnd: Vec<u8> = (0..500u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
         assert_eq!(decompress(&base, &compress(&base, &rnd, &o)).unwrap(), rnd);
+    }
+
+    #[test]
+    fn checksum_detects_corruption() {
+        let base = small_base();
+        let data: Vec<u8> = b"the quick brown fox jumps over the lazy dog. ".repeat(40);
+        let o = EncOpts { ranks: vec![0], masks: vec![], qbits: vec![], epochs: 1, batch: 64, lr: 5e-3, l1: 0.0, seed: 0, online: vec![], verbose: false };
+        let mut c = compress(&base, &data, &o);
+        assert_eq!(decompress(&base, &c).unwrap(), data);
+        c[4] ^= 1; // stored CRC no longer matches the (correctly decoded) data
+        assert!(decompress(&base, &c).unwrap_err().contains("checksum"));
+        let raw = pack_raw(&data);
+        let mut r = raw.clone();
+        assert_eq!(decompress(&base, &raw).unwrap(), data);
+        let last = r.len() - 1;
+        r[last] ^= 0xff;
+        assert!(decompress(&base, &r).is_err());
+    }
+
+    #[test]
+    fn escape_bounds_the_worst_case() {
+        // A network that is confidently wrong: trained-looking weights are not needed, we only need data whose
+        // statistics (a skewed byte distribution with no structure) the random base model does not know.
+        let base = small_base();
+        let data: Vec<u8> = (0..20_000u32).map(|i| { let h = i.wrapping_mul(2654435761) >> 16; if h % 10 < 8 { 0x41 } else { (h >> 3) as u8 } }).collect();
+        let p = encode_stream(&base, Adapt::None, &data);
+        let h0 = {
+            let mut c = [0f64; 256];
+            for &b in &data { c[b as usize] += 1.0; }
+            -c.iter().filter(|&&v| v > 0.0).map(|&v| v / data.len() as f64 * (v / data.len() as f64).log2()).sum::<f64>()
+        };
+        let bits = p.len() as f64 * 8.0 / data.len() as f64;
+        assert!(bits < h0 + 0.25, "coded {bits:.3} bits/byte, order-0 entropy {h0:.3}");
+        assert!(bits < 8.0);
     }
 }

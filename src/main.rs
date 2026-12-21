@@ -9,7 +9,8 @@ const USAGE: &str = "usage:
   lorapack train-base <file|dir>... --out base.ncb [--list paths.txt --file-cap 400000 --k 16 --d 16 --h 256 --steps 3000 --batch 512 --lr 0.003 --max-bytes 20000000 --val dir --eval-every 5000]
       each input file is one training document; --val files are measured (bits/byte) but never trained on
   lorapack eval <file|dir>... --base base.ncb      ideal code length of each file (no adapters), grouped by parent directory
-  lorapack compress   <in> <out> --base base.ncb [--ranks 0,2,4 --masks 7 --qbits 4,6,8 --epochs 30 --batch 128 --lr 0.005 --l1 0]
+  lorapack compress   <in> <out> --base base.ncb [--ranks 0,2,4 --masks 7 --qbits 4,6,8 --epochs 30 --batch 128 --lr 0.005 --l1 0 --seed 0 --online rank:mask:lr:every,...]
+      --online adds candidates whose adapter is learned while coding (not transmitted), e.g. --online 1:7:0.003:4
       ranks: LoRA ranks to try (0 = base model only); masks: bitmask of adapted layers (1=W1, 2=W2, 4=Wo)
   lorapack decompress <in> <out> --base base.ncb";
 
@@ -34,6 +35,25 @@ fn get<T: std::str::FromStr>(o: &HashMap<String, String>, k: &str, d: T) -> T {
 
 fn list(o: &HashMap<String, String>, k: &str, d: &str) -> Vec<usize> {
     o.get(k).map_or(d, |s| s.as_str()).split(',').filter_map(|v| v.trim().parse().ok()).collect()
+}
+
+/// "rank:mask:lr:every,..." -> online-adaptation candidates
+fn parse_online(s: &str) -> Result<Vec<OnlineCfg>, String> {
+    let mut v = vec![];
+    for item in s.split(',').filter(|x| !x.trim().is_empty()) {
+        let f: Vec<&str> = item.trim().split(':').collect();
+        if f.len() != 4 {
+            return Err(format!("--online expects rank:mask:lr:every, got '{item}'"));
+        }
+        let bad = |w: &str| format!("--online: bad {w} in '{item}'");
+        v.push(OnlineCfg {
+            rank: f[0].parse().map_err(|_| bad("rank"))?,
+            mask: f[1].parse().map_err(|_| bad("mask"))?,
+            lr: f[2].parse().map_err(|_| bad("lr"))?,
+            every: f[3].parse().map_err(|_| bad("every"))?,
+        });
+    }
+    Ok(v)
 }
 
 fn collect(p: &Path, out: &mut Vec<Vec<u8>>, budget: &mut usize) {
@@ -202,6 +222,8 @@ fn run() -> Result<(), String> {
                     batch: get(&o, "batch", 128),
                     lr: get(&o, "lr", 5e-3),
                     l1: get(&o, "l1", 0.0),
+                    seed: get(&o, "seed", 0),
+                    online: parse_online(o.get("online").map_or("", |s| s.as_str()))?,
                     verbose: true,
                 };
                 let c = compress(&base, &input, &eo);

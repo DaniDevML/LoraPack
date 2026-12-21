@@ -55,10 +55,10 @@ lossless compression, neural compression, arithmetic coding, low-rank adaptation
 \section{Introduction}
 
 Any probabilistic model of byte sequences yields a lossless compressor: encode each byte with an arithmetic coder using the model's
-predictive distribution, and the expected output length approaches the model's cross-entropy on the data~\cite{shannon,witten}. Learned
-models, from the context-mixing PAQ family~\cite{mahoney} to recurrent and attention-based networks~\cite{bellard}, have long been competitive
-with or better than dictionary-based tools such as DEFLATE~\cite{deflate} and LZMA, at the price of much slower coding. Recent work has also
-emphasised that large language models are strong general-purpose compressors~\cite{deletang}.
+predictive distribution, and the expected output length approaches the model's cross-entropy on the data~\cite{shannon,shannon2,witten}. The
+context-mixing PAQ family~\cite{mahoney,cmix} has long been competitive with or better than dictionary-based tools such as DEFLATE~\cite{deflate} and
+LZMA, at the price of much slower coding; neural sequence models, from the recurrent networks of NNCP~\cite{bellard} and DZip~\cite{dzip} to large
+language models~\cite{deletang}, are a more recent and slower route to the same end.
 
 Reconstruction is exactly lossless \emph{regardless of how good the model is}, because the decoder reproduces the encoder's probabilities and
 the arithmetic code is uniquely decodable. A poor model produces a longer output, not a wrong one. What matters is the cross-entropy, and the
@@ -120,23 +120,28 @@ identical model and decodes the file bit-for-bit.}
 %% ------------------------------------------------------------------
 \section{Related Work}\label{sec:related}
 
-\textbf{Statistical and dictionary compressors.} DEFLATE combines LZ77~\cite{lz77} with Huffman coding~\cite{deflate}; bzip2 uses a
-block-sorting transform; LZMA (in \tool{xz}) and Zstandard~\cite{zstd} are modern dictionary coders with entropy-coding stages. Zstandard
+\textbf{Statistical and dictionary compressors.} DEFLATE combines LZ77~\cite{lz77} with Huffman coding~\cite{huffman,deflate}; bzip2 uses the
+Burrows--Wheeler block-sorting transform~\cite{bwt}; LZMA (in \tool{xz}) and Zstandard~\cite{zstd} are modern dictionary coders with entropy-coding stages. Zstandard
 additionally supports \emph{trained dictionaries}, a shared prior between sender and receiver, which is the closest non-neural analogue of our
 shared base model and the reason we include it as a baseline.
 
 \textbf{Context mixing.} The PAQ family~\cite{mahoney} mixes many adaptive context models with a learned mixer and is among the strongest
-general-purpose compressors. Our ``adaptive predictors'' (Section~\ref{sec:pred}) are a much simpler relative of its components. We did not
-benchmark against PAQ-family tools or \tool{cmix}.
+general-purpose compressors; \tool{cmix}~\cite{cmix} extends it with LSTM models. Our ``adaptive predictors'' (Section~\ref{sec:pred}) are a much simpler
+relative of PAQ's components. @@CMBASELINES@@
 
 \textbf{Neural lossless compression.} NNCP~\cite{bellard} trains a neural network \emph{online} while coding, so that the decoder reproduces the
-training from the data decoded so far and no parameters are transmitted. Language-model-based compression with large pretrained models is
-studied in~\cite{deletang}. Our setting differs in that adaptation is done offline by the sender and transmitted.
+training from the data decoded so far and no parameters are transmitted. DZip~\cite{dzip} combines adaptive and semi-adaptive neural modelling for
+general-purpose compression. Language-model-based compression with large pretrained models is studied in~\cite{deletang}. Our setting differs in that
+the base model is trained in advance and shared, and per-file adaptation is done by the sender and transmitted (Section~\ref{sec:online} also
+evaluates adapting during coding, as NNCP does).
 
 \textbf{Per-instance fitting.} COIN~\cite{coin} compresses an image by overfitting a small network to it and storing the quantized weights.
-Dynamic evaluation~\cite{krause} adapts a language model to its recent context at test time. The combination studied here (a shared pretrained
-base, low-rank per-instance deltas, and an explicit search over whether the delta is worth sending) is a straightforward composition of these
-ideas, not a new principle.
+Overfitting for Fun and Profit~\cite{rozendaal} fine-tunes the entire model of a neural (lossy) codec on a single instance and sends the compressed
+update, with the cost of the update included in the fine-tuning objective, which is the closest prior work to our setting. Dynamic
+evaluation~\cite{krause} adapts a language model to its recent context at test time. The combination studied here (a shared pretrained base,
+low-rank per-instance deltas for \emph{lossless} byte-level coding, and an explicit search over whether the delta is worth sending) is a
+straightforward composition of ideas from~\cite{rozendaal} and~\cite{lora}, not a new principle. The explicit cost of the adaptation is the
+minimum-description-length view~\cite{rissanen} of Eq.~\eqref{eq:size}.
 
 \textbf{Low-rank adaptation.} LoRA~\cite{lora} parameterizes a weight update as the product of two low-rank matrices, which makes the update
 compact; this is our main reason for choosing it.
@@ -156,8 +161,8 @@ coder) for each candidate and keeps the minimum, including the candidate $\Delta
 larger than the raw input plus a 4-byte header.
 
 Probabilities are converted to integer frequencies with a total of $2^{22}$, every byte receiving frequency at least 1. This bounds the minimum
-cost per byte at about $9\times10^{-5}$ bits, a negligible floor. The range coder is a 64-bit, carry-propagating coder in the style of
-LZMA~\cite{martin}; it was verified on randomized symbol streams (unit test) and on every benchmark output.
+cost per byte at about $9\times10^{-5}$ bits, a negligible floor. The range coder~\cite{martin} is a 64-bit coder that uses the
+carry-propagation scheme of the LZMA SDK~\cite{lzmasdk}; it was verified on randomized symbol streams (unit test) and on every benchmark output.
 
 \subsection{Base network}
 The predictor is a multilayer perceptron over \emph{input slots}, each of which looks up a 16-dimensional embedding: 12 \textbf{context slots}
@@ -230,7 +235,7 @@ encoded}, so cross-machine exactness is by construction, not by experiment.
 \subsection{Hardware and software}
 Intel Core i7-8700 (6 cores, 12 threads), 32\,GB RAM, NVIDIA GeForce GTX 1060 6\,GB (training only), Windows 10, Rust 1.100.1, Python 3.11 with
 Numba. Baselines: gzip 1.13, bzip2 1.0.8, xz 5.6.4, zstd 1.5.7 and Brotli 1.1.0, at their strongest standard settings (\tool{gzip -9},
-\tool{bzip2 -9}, \tool{xz -9e}, \tool{zstd -19 -{}-ultra}, \tool{brotli -q 11 -w 24}).
+\tool{bzip2 -9}, \tool{xz -9e}, \tool{zstd -{}-ultra -22}, \tool{brotli -q 11 -w 24}).
 
 \subsection{Data}\label{sec:data}
 \textbf{No data from the author's machine is used.} Everything is downloaded by \tool{bench/prepare\_data.py} from the public sources below;
@@ -264,7 +269,7 @@ Test  & enwik8, bytes 95--100\,M                  & 5 & 5.0\,M \\
 \end{tabular}
 \end{table}
 
-Table~\ref{tab:data} lists the splits. The enwik8 split is the standard 90\,M/5\,M/5\,M one~\cite{mahoney_ltcb}. C4~\cite{c4} and
+Table~\ref{tab:data} lists the splits. The enwik8 split is the 90\,M/5\,M/5\,M one used in the language-modelling literature~\cite{chung15,mahoney_ltcb}. C4~\cite{c4} and
 CodeParrot-clean~\cite{codeparrot} come with official train and validation splits; prefixes of the first shards were downloaded, and the
 official validation data is divided into our validation and test parts by document. Canterbury, Calgary and Silesia are classic compression
 benchmarks, used \emph{only} for testing; the Calgary archive contains 18 files and we use the usual 14. The Canterbury archive was fetched from
@@ -314,7 +319,8 @@ runs; we did not repeat training with different seeds and cannot report variance
 \textbf{Baselines and fairness.} The base model (5.27\,MB) is a prior available to both parties and is \textbf{not charged} to the compressed size.
 gzip, bzip2, xz, plain zstd and Brotli (which ships a built-in dictionary of web text) have different or no priors. To include baselines with a
 shared prior trained on \emph{the same data}, we trained two zstd dictionaries on the full training split (\tool{zstd -{}-train-fastcover}): the
-default 110\,KB (``zstd+d'') and one of 2.17\,MB, as large as the Lorapack model's 2.17\,MB predecessor but still smaller than it (``zstd+D'').
+default 110\,KB (``zstd+d'') and one of 2.17\,MB (``zstd+D''), the size of the first, 543k-parameter version of the model. The final model is 5.27\,MB, so even the larger
+dictionary is 2.4 times smaller than the prior it is compared with; we did not train a size-matched dictionary.
 
 
 %% ------------------------------------------------------------------
@@ -381,8 +387,7 @@ all five files chose adapters, for a total saving of 0.33\%.
 
 \begin{table}[!t]
 \centering
-\caption{Effect of the adapter search on the test suites. ``Used'': files for which the search chose adapters. ``Gain'': total saving over the base model alone. ``On used'': saving over the base model on those files only. The gains on the three benchmark corpora are dominated by binary files, for which the base-model output exceeds the input (Table~
-ef{tab:split}).}
+\caption{Effect of the adapter search on the test suites. ``Used'': files for which the search chose adapters. ``Gain'': total saving over the base model alone. ``On used'': saving over the base model on those files only. The gains on the three benchmark corpora are dominated by binary files, for which the base-model output exceeds the input (Table~ef{tab:split}).}
 \label{tab:adapters}
 \footnotesize
 \input{generated/tab_adapters.tex}
@@ -447,7 +452,7 @@ No adaptive predictors (network sees only the 12 previous bytes) & 2.274 \\
 
 \begin{itemize}
 \item \textbf{The adaptive predictors carry most of the model's strength.} Removing them raises the loss by 28\% (1.781 to 2.274 bits/byte), far more than any other change we tried.
-\item \textbf{More training \emph{data} helps little at this size.} Training on 10\% of the documents costs 0.7\%; the model is limited by capacity and training length (Table~\ref{tab:val}), not by data.
+\item \textbf{More training \emph{data} helps little for the $H=384$ model.} Training it on 10\% of the documents costs 0.7\%, while the 20k-to-100k-step and 384-to-768-unit changes of Table~\ref{tab:val} each give 1--4\%. At this width the model is limited by capacity and training length rather than by data. We did not test whether the $H=768$ model, or a wider one, benefits more from additional data.
 \end{itemize}
 
 \subsection{Speed}
@@ -541,6 +546,15 @@ the project and is responsible for its content; all reported measurements are ta
 \bibitem{zstd} Y.~Collet and M.~Kucherawy, ``Zstandard compression and the `application/zstd' media type,'' RFC 8878, 2021.
 \bibitem{adam} D.~P. Kingma and J.~Ba, ``Adam: A method for stochastic optimization,'' in \emph{Proc. ICLR}, 2015. arXiv:1412.6980.
 
+\bibitem{shannon2} C.~E. Shannon, ``A mathematical theory of communication (Part II),'' \emph{Bell System Technical Journal}, vol.~27, no.~4, pp. 623--656, 1948.
+\bibitem{huffman} D.~A. Huffman, ``A method for the construction of minimum-redundancy codes,'' \emph{Proc. IRE}, vol.~40, no.~9, pp. 1098--1101, 1952.
+\bibitem{bwt} M.~Burrows and D.~J. Wheeler, ``A block-sorting lossless data compression algorithm,'' Digital Equipment Corp. Systems Research Center, Research Report 124, 1994.
+\bibitem{rissanen} J.~Rissanen, ``Modeling by shortest data description,'' \emph{Automatica}, vol.~14, no.~5, pp. 465--471, 1978.
+\bibitem{lzmasdk} I.~Pavlov, ``LZMA SDK (Software Development Kit),'' 7-Zip. [Online]. Available: \url{https://www.7-zip.org/sdk.html}
+\bibitem{cmix} B.~Knoll, ``cmix,'' [Online]. Available: \url{https://github.com/byronknoll/cmix}
+\bibitem{dzip} M.~Goyal, K.~Tatwawadi, S.~Chandak, and I.~Ochoa, ``DZip: improved general-purpose lossless compression based on novel neural network modeling,'' arXiv:1911.03572, 2019.
+\bibitem{rozendaal} T.~van Rozendaal, I.~A.~M. Huijben, and T.~S. Cohen, ``Overfitting for fun and profit: Instance-adaptive data compression,'' in \emph{Proc. ICLR}, 2021. arXiv:2101.08687.
+\bibitem{chung15} J.~Chung, C.~Gulcehre, K.~Cho, and Y.~Bengio, ``Gated feedback recurrent neural networks,'' in \emph{Proc. ICML}, 2015. arXiv:1502.02367.
 \bibitem{mahoney_ltcb} M.~Mahoney, ``Large text compression benchmark (enwik8, enwik9),'' [Online]. Available: \url{http://mattmahoney.net/dc/text.html}
 \bibitem{c4} C.~Raffel \emph{et al.}, ``Exploring the limits of transfer learning with a unified text-to-text transformer,'' \emph{J. Mach. Learn. Res.}, vol.~21, no.~140, 2020 (C4 dataset).
 \bibitem{codeparrot} CodeParrot, ``codeparrot-clean-train / -valid,'' Hugging Face dataset. [Online]. Available: \url{https://huggingface.co/datasets/codeparrot/codeparrot-clean-train}

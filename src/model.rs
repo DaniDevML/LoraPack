@@ -430,6 +430,25 @@ pub fn backward(
     mut gl: Option<&mut [f32]>,
 ) -> f32 {
     forward(base, lora, tok, s);
+    backward_from_forward(base, lora, tok, target, s, gb.as_deref_mut(), gl.as_deref_mut())
+}
+
+/// Backward pass for a sample whose forward pass has just been run into `s` (same `base`, `lora`, `tok`).
+/// With only adapters being trained, layers below the lowest adapted one are not back-propagated through.
+#[allow(clippy::too_many_arguments)]
+pub fn backward_from_forward(
+    base: &Base,
+    lora: Option<&Lora>,
+    tok: &[u16],
+    target: usize,
+    s: &mut Scratch,
+    mut gb: Option<&mut [f32]>,
+    mut gl: Option<&mut [f32]>,
+) -> f32 {
+    let lora_only = gb.is_none() && lora.is_some();
+    let lmask = lora.map_or(0, |l| l.mask);
+    let need_d2 = !lora_only || lmask & 3 != 0; // gradient w.r.t. the second layer's output
+    let need_d1 = !lora_only || lmask & 1 != 0; // ... and the first layer's
     let c = base.cfg;
     let lay = c.layout();
     let (d, h, in1) = (c.d, c.h, c.in1());
@@ -457,14 +476,18 @@ pub fn backward(
         }
         outer_acc(&mut g[lay.wo..lay.wo + 256 * h], h, &dlg, &s.h2);
     }
-    s.d2.fill(0.0);
-    matvec_t_acc(&p[lay.wo..lay.wo + 256 * h], h, &dlg, &mut s.d2);
-    if let (Some(l), Some(g)) = (lora, gl.as_deref_mut()) {
-        lora_bwd(l, 2, &s.h2, &s.u[2], &dlg, g, Some(&mut s.d2), &mut s.du);
+    if need_d2 {
+        s.d2.fill(0.0);
+        matvec_t_acc(&p[lay.wo..lay.wo + 256 * h], h, &dlg, &mut s.d2);
     }
-    for j in 0..h {
-        if s.z2[j] <= 0.0 {
-            s.d2[j] = 0.0;
+    if let (Some(l), Some(g)) = (lora, gl.as_deref_mut()) {
+        lora_bwd(l, 2, &s.h2, &s.u[2], &dlg, g, if need_d2 { Some(&mut s.d2) } else { None }, &mut s.du);
+    }
+    if need_d2 {
+        for j in 0..h {
+            if s.z2[j] <= 0.0 {
+                s.d2[j] = 0.0;
+            }
         }
     }
 
@@ -474,20 +497,28 @@ pub fn backward(
         }
         outer_acc(&mut g[lay.w2..lay.w2 + h * h], h, &s.d2, &s.h1);
     }
-    s.d1.fill(0.0);
-    matvec_t_acc(&p[lay.w2..lay.w2 + h * h], h, &s.d2, &mut s.d1);
-    if let (Some(l), Some(g)) = (lora, gl.as_deref_mut()) {
-        lora_bwd(l, 1, &s.h1, &s.u[1], &s.d2, g, Some(&mut s.d1), &mut s.du);
+    if need_d1 {
+        s.d1.fill(0.0);
+        matvec_t_acc(&p[lay.w2..lay.w2 + h * h], h, &s.d2, &mut s.d1);
     }
-    for j in 0..h {
-        if s.z1[j] <= 0.0 {
-            s.d1[j] = 0.0;
+    if let (Some(l), Some(g)) = (lora, gl.as_deref_mut()) {
+        if need_d2 {
+            lora_bwd(l, 1, &s.h1, &s.u[1], &s.d2, g, if need_d1 { Some(&mut s.d1) } else { None }, &mut s.du);
+        }
+    }
+    if need_d1 {
+        for j in 0..h {
+            if s.z1[j] <= 0.0 {
+                s.d1[j] = 0.0;
+            }
         }
     }
 
     if let (Some(l), Some(g)) = (lora, gl.as_deref_mut()) {
         // embeddings are frozen whenever LoRA is trained, so no dx is needed here
-        lora_bwd(l, 0, &s.x, &s.u[0], &s.d1, g, None, &mut s.du);
+        if need_d1 {
+            lora_bwd(l, 0, &s.x, &s.u[0], &s.d1, g, None, &mut s.du);
+        }
     }
     if let Some(g) = gb.as_deref_mut() {
         for (a, b) in g[lay.b1..lay.b1 + h].iter_mut().zip(&s.d1) {
