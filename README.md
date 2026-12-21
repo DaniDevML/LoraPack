@@ -175,7 +175,7 @@ curl -L -o base.ncb https://github.com/DaniDevML/LoraPack/releases/download/base
 
 A fingerprint of the base model is stored in every file; decoding with a different base is rejected.
 
-**5. Reproduce the test benchmark** (evaluate once, with the model frozen). You need `zstd` dictionaries trained on the
+**5. Reproduce the test benchmark** (with the model and settings frozen first). You need `zstd` dictionaries trained on the
 training split (`zstd --train-fastcover -r train --maxdict=112640` and `--maxdict=2172528`):
 
 ```bash
