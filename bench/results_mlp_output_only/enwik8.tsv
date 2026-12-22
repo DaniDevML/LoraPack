@@ -1,0 +1,6 @@
+suite	file	raw	gzip	bzip2	xz	zstd	zstd_dict_small	zstd_dict_large	brotli	ppmd	lp_base	lp_base_uncapped	lp_best	ok	t_compress	t_decompress
+enwik8	enwik8_test_0.txt	1000000	0	0	0	0	0	0	0	0	214986	214986	214704	ok	288.0	42.22
+enwik8	enwik8_test_1.txt	1000000	0	0	0	0	0	0	0	0	190116	190116	189538	ok	232.1	16.15
+enwik8	enwik8_test_2.txt	1000000	0	0	0	0	0	0	0	0	218096	218096	217738	ok	209.9	16.46
+enwik8	enwik8_test_3.txt	1000000	0	0	0	0	0	0	0	0	211942	211942	211653	ok	145.0	20.65
+enwik8	enwik8_test_4.txt	1000000	0	0	0	0	0	0	0	0	214324	214324	214082	ok	125.0	26.90

@@ -1,0 +1,12 @@
+suite	file	raw	gzip	bzip2	xz	zstd	zstd_dict_small	zstd_dict_large	brotli	ppmd	lp_base	lp_base_uncapped	lp_best	ok	t_compress	t_decompress
+canterbury	alice29.txt	152089	0	0	0	0	0	0	0	0	41857	41857	38659	ok	116.0	6.51
+canterbury	asyoulik.txt	125179	0	0	0	0	0	0	0	0	36185	36185	35127	ok	101.6	3.76
+canterbury	cp.html	24603	0	0	0	0	0	0	0	0	6599	6599	6552	ok	13.4	0.66
+canterbury	fields.c	11150	0	0	0	0	0	0	0	0	2515	2515	2515	ok	6.1	0.49
+canterbury	grammar.lsp	3721	0	0	0	0	0	0	0	0	1039	1039	1039	ok	1.9	0.18
+canterbury	kennedy.xls	1029744	0	0	0	0	0	0	0	0	460133	460133	446448	ok	400.5	57.88
+canterbury	lcet10.txt	426754	0	0	0	0	0	0	0	0	95808	95808	88189	ok	260.1	20.13
+canterbury	plrabn12.txt	481861	0	0	0	0	0	0	0	0	157661	157661	137378	ok	187.6	23.14
+canterbury	ptt5	513216	0	0	0	0	0	0	0	0	73756	73756	73756	ok	320.3	25.09
+canterbury	sum	38240	0	0	0	0	0	0	0	0	16447	16447	16447	ok	20.3	1.04
+canterbury	xargs.1	4227	0	0	0	0	0	0	0	0	1221	1221	1221	ok	1.6	0.17
