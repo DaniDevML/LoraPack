@@ -1,0 +1,14 @@
+== CPU 1 thread, 1 block, 200 KB
+200000 -> 39854 bytes (1.594 bits/byte, ratio 5.02x) in 7.9s (24.6 KB/s)
+39854 -> 200000 bytes in 8.14s (24.0 KB/s)
+ok
+== CPU 1 thread, 1 block, 200 KB, portable path (no AVX2)
+39854 -> 200000 bytes in 9.96s (19.6 KB/s)
+ok
+== CPU all threads, 1 MB, blocks=256
+1000000 -> 222850 bytes (1.783 bits/byte, ratio 4.49x) in 38.2s (25.6 KB/s)
+CPU-encoded file IDENTICAL to GPU-encoded file (blocks=256)
+222850 -> 1000000 bytes in 38.15s (25.6 KB/s)
+CPU decodes the GPU file: identical
+238832 -> 1000000 bytes in 38.28s (25.5 KB/s)
+CPU decodes the GPU file (blocks=1024): identical
