@@ -451,6 +451,24 @@ def k_advance(tpos, lens, valid, S):
         valid[s] = 1 if tpos[s] < lens[s] else 0
 
 
+@cuda.jit
+def k_prep(hist, lens, step, tpos, fidx, valid, syms, S):
+    """Encoder: set the per-stream time index, validity and symbol for this step (no host round trip)."""
+    s = cuda.grid(1)
+    if s < S:
+        t = step[0]
+        tpos[s] = t
+        fidx[s] = t
+        valid[s] = 1 if t < lens[s] else 0
+        syms[s] = int32(hist[s, t]) if t < lens[s] else 0
+
+
+@cuda.jit
+def k_tick(step):
+    if cuda.grid(1) == 0:
+        step[0] += 1
+
+
 # ------------------------------------------------------------------------------------------------ host driver
 def block_bounds(n, nblocks):
     bl = max(1, -(-n // max(nblocks, 1)))
@@ -540,12 +558,11 @@ def encode_blocks(model, dev, data, nblocks, tc=128):
     syms = cuda.to_device(np.zeros(S, np.int32))
     g1 = ((S * h + 255) // 256, 256)
     gg = (((h + 63) // 64, (S + 63) // 64), 256); go = (((256 + 63) // 64, (S + 63) // 64), 256)
-    lens_h = np.array(lens, np.int32)
+    step = cuda.to_device(np.zeros(1, np.int32))
+    gs = ((S + 63) // 64, 64)
     for t in range(L):
-        tp = np.full(S, t, np.int32)
-        v = (lens_h > t).astype(np.int32)
-        tpos.copy_to_device(tp); fidx.copy_to_device(tp); valid.copy_to_device(v)
-        syms.copy_to_device(hist[:, t].astype(np.int32))
+        k_prep[gs](dhist, st.lens, step, tpos, fidx, valid, syms, S)
+        k_tick[1, 1](step)
         k_layer1[g1](dhist, feats, dev["tbl"], dev["b1"], dev["m1"], H1, tpos, fidx, S, h, K)
         gemm_nt_exact[gg[0], gg[1]](H1, dev["w2"], Z2, S, h, h)
         k_requant_hidden[g1](Z2, dev["b2"], dev["m2"], H2, S, h)
