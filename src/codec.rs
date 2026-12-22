@@ -15,7 +15,7 @@ use crate::pred::{Predictors, NP};
 use crate::rc::*;
 use crate::train::{finetune, TuneOpts};
 
-fn put_varint(out: &mut Vec<u8>, mut v: u64) {
+pub fn put_varint(out: &mut Vec<u8>, mut v: u64) {
     while v >= 0x80 {
         out.push((v as u8) | 0x80);
         v >>= 7;
@@ -23,7 +23,7 @@ fn put_varint(out: &mut Vec<u8>, mut v: u64) {
     out.push(v as u8);
 }
 
-fn get_varint(b: &[u8], pos: &mut usize) -> Result<u64, String> {
+pub fn get_varint(b: &[u8], pos: &mut usize) -> Result<u64, String> {
     let mut v = 0u64;
     let mut sh = 0;
     loop {

@@ -1,4 +1,5 @@
 use lorapack::codec::*;
+use lorapack::q8::*;
 use lorapack::model::*;
 use lorapack::train::*;
 use std::collections::HashMap;
@@ -99,18 +100,31 @@ fn report(base: &Base, files: Vec<(String, Vec<u8>)>, per_file: bool) -> f64 {
     let names: Vec<String> = files.iter().map(|(p, _)| p.clone()).collect();
     let docs = make_docs(files.into_iter().map(|(_, b)| b).collect());
     let bits = evaluate(base, &docs);
+    let sizes: Vec<usize> = docs.iter().map(|d| d.bytes.len()).collect();
+    summarize(&names, &sizes, &bits, per_file)
+}
+
+fn report_q8(base: &Q8, files: Vec<(String, Vec<u8>)>, per_file: bool) -> f64 {
+    let names: Vec<String> = files.iter().map(|(p, _)| p.clone()).collect();
+    let sizes: Vec<usize> = files.iter().map(|(_, b)| b.len()).collect();
+    let data: Vec<&[u8]> = files.iter().map(|(_, b)| b.as_slice()).collect();
+    let bits = evaluate_q8(base, &data);
+    summarize(&names, &sizes, &bits, per_file)
+}
+
+fn summarize(names: &[String], sizes: &[usize], bits: &[f64], per_file: bool) -> f64 {
     let mut suites: Vec<(String, f64, usize)> = Vec::new();
-    for ((name, d), b) in names.iter().zip(&docs).zip(&bits) {
+    for ((name, &n), b) in names.iter().zip(sizes).zip(bits) {
         let suite = Path::new(name).parent().and_then(|p| p.file_name()).map_or(String::new(), |s| s.to_string_lossy().into_owned());
         if per_file {
-            println!("{name}\t{}\t{:.4}", d.bytes.len(), b / d.bytes.len() as f64);
+            println!("{name}\t{n}\t{:.4}", b / n as f64);
         }
         match suites.iter_mut().find(|s| s.0 == suite) {
             Some(s) => {
                 s.1 += b;
-                s.2 += d.bytes.len();
+                s.2 += n;
             }
-            None => suites.push((suite, *b, d.bytes.len())),
+            None => suites.push((suite, *b, n)),
         }
     }
     let (tb, tn) = suites.iter().fold((0f64, 0usize), |a, s| (a.0 + s.1, a.1 + s.2));
@@ -198,21 +212,38 @@ fn run() -> Result<(), String> {
         }
         "eval" => {
             // lorapack eval <file|dir>... --base base.ncb   (ideal code length, base model only, per file)
-            let base = Base::load(o.get("base").ok_or("--base required")?)?;
+            let bpath = o.get("base").ok_or("--base required")?;
             let mut files = vec![];
             for p in &pos[1..] {
                 read_tree(Path::new(p), &mut files);
             }
-            let bpb = report(&base, files, true);
+            let bpb = if is_q8_file(bpath) { report_q8(&Q8::load(bpath)?, files, true) } else { report(&Base::load(bpath)?, files, true) };
             eprintln!("  all          {bpb:.4} bits/byte");
         }
         "compress" | "decompress" => {
             if pos.len() < 3 {
                 return Err(USAGE.into());
             }
-            let base = Base::load(o.get("base").ok_or("--base required")?)?;
+            let bpath = o.get("base").ok_or("--base required")?;
             let input = std::fs::read(&pos[1]).map_err(|e| format!("{}: {e}", pos[1]))?;
             let t0 = Instant::now();
+            if is_q8_file(bpath) {
+                let qm = Q8::load(bpath)?;
+                let threads: usize = get(&o, "threads", 1);
+                let out = if cmd == "compress" {
+                    let c = compress_q8(&qm, &input, get(&o, "blocks", 1), threads);
+                    eprintln!("{} -> {} bytes ({:.3} bits/byte, ratio {:.2}x) in {:.1}s ({:.1} KB/s)", input.len(), c.len(), c.len() as f64 * 8.0 / input.len().max(1) as f64, input.len() as f64 / c.len() as f64, t0.elapsed().as_secs_f32(), input.len() as f32 / 1024.0 / t0.elapsed().as_secs_f32().max(1e-6));
+                    c
+                } else {
+                    let d = decompress_q8(&qm, &input, threads)?;
+                    let sec = t0.elapsed().as_secs_f32();
+                    eprintln!("{} -> {} bytes in {:.2}s ({:.1} KB/s)", input.len(), d.len(), sec, d.len() as f32 / 1024.0 / sec.max(1e-6));
+                    d
+                };
+                std::fs::write(&pos[2], out).map_err(|e| e.to_string())?;
+                return Ok(());
+            }
+            let base = Base::load(bpath)?;
             let out = if cmd == "compress" {
                 let eo = EncOpts {
                     ranks: list(&o, "ranks", "0,2,4"),
