@@ -299,7 +299,7 @@ impl Scratch {
     }
 }
 
-fn lora_fwd(l: &Lora, li: usize, x: &[f32], u: &mut [f32], y: &mut [f32]) {
+pub fn lora_fwd(l: &Lora, li: usize, x: &[f32], u: &mut [f32], y: &mut [f32]) {
     let r = l.r[li];
     if r == 0 {
         return;
@@ -314,7 +314,7 @@ fn lora_fwd(l: &Lora, li: usize, x: &[f32], u: &mut [f32], y: &mut [f32]) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn lora_bwd(l: &Lora, li: usize, x: &[f32], u: &[f32], dy: &[f32], g: &mut [f32], dx: Option<&mut [f32]>, du: &mut [f32]) {
+pub fn lora_bwd(l: &Lora, li: usize, x: &[f32], u: &[f32], dy: &[f32], g: &mut [f32], dx: Option<&mut [f32]>, du: &mut [f32]) {
     let r = l.r[li];
     if r == 0 {
         return;

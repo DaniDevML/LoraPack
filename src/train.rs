@@ -12,17 +12,17 @@ pub fn num_threads() -> usize {
     thread::available_parallelism().map_or(4, |n| n.get())
 }
 
-struct Adam {
+pub struct Adam {
     m: Vec<f32>,
     v: Vec<f32>,
     t: i32,
 }
 
 impl Adam {
-    fn new(n: usize) -> Adam {
+    pub fn new(n: usize) -> Adam {
         Adam { m: vec![0.0; n], v: vec![0.0; n], t: 0 }
     }
-    fn step(&mut self, p: &mut [f32], g: &[f32], lr: f32) {
+    pub fn step(&mut self, p: &mut [f32], g: &[f32], lr: f32) {
         const B1: f32 = 0.9;
         const B2: f32 = 0.999;
         self.t += 1;
@@ -36,7 +36,7 @@ impl Adam {
     }
 }
 
-fn cosine(step: usize, total: usize, lr: f32) -> f32 {
+pub fn cosine(step: usize, total: usize, lr: f32) -> f32 {
     let f = step as f32 / total.max(1) as f32;
     lr * (0.05 + 0.95 * 0.5 * (1.0 + (std::f32::consts::PI * f).cos()))
 }

@@ -1,4 +1,5 @@
 pub mod codec;
+pub mod gru;
 pub mod math;
 pub mod model;
 pub mod pred;

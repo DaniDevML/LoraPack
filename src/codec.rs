@@ -15,7 +15,7 @@ use crate::pred::{Predictors, NP};
 use crate::rc::*;
 use crate::train::{finetune, TuneOpts};
 
-fn put_varint(out: &mut Vec<u8>, mut v: u64) {
+pub fn put_varint(out: &mut Vec<u8>, mut v: u64) {
     while v >= 0x80 {
         out.push((v as u8) | 0x80);
         v >>= 7;
@@ -23,7 +23,7 @@ fn put_varint(out: &mut Vec<u8>, mut v: u64) {
     out.push(v as u8);
 }
 
-fn get_varint(b: &[u8], pos: &mut usize) -> Result<u64, String> {
+pub fn get_varint(b: &[u8], pos: &mut usize) -> Result<u64, String> {
     let mut v = 0u64;
     let mut sh = 0;
     loop {
@@ -105,7 +105,7 @@ pub fn dequantize(cfg: Config, qz: &Quantized) -> Lora {
     l
 }
 
-fn encode_lora(qz: &Quantized, l: &Lora) -> Vec<u8> {
+pub fn encode_lora(qz: &Quantized, l: &Lora) -> Vec<u8> {
     let n = 2 * qmax(qz.qbits) as usize + 1;
     let off = qmax(qz.qbits);
     let mut models = [Adaptive::new(n), Adaptive::new(n)]; // A-type, B-type
@@ -118,7 +118,7 @@ fn encode_lora(qz: &Quantized, l: &Lora) -> Vec<u8> {
     e.finish()
 }
 
-fn decode_lora(cfg: Config, rank: usize, mask: u8, qbits: u8, scales: [f32; 6], bytes: &[u8]) -> Lora {
+pub fn decode_lora(cfg: Config, rank: usize, mask: u8, qbits: u8, scales: [f32; 6], bytes: &[u8]) -> Lora {
     let n = 2 * qmax(qbits) as usize + 1;
     let off = qmax(qbits);
     let mut models = [Adaptive::new(n), Adaptive::new(n)];
@@ -148,19 +148,19 @@ const ESC_ALPHA: f64 = 1.0 / 1024.0; // fixed share per byte
 const ESC_PRIOR_Q: f64 = 1.0 / 64.0; // initial weight of the order-0 model
 const ESC_INC: u64 = 16; // count increment of the order-0 model (initial counts are 1)
 
-struct Escape {
+pub struct Escape {
     counts: [u64; 256],
     n: u64,
     wm: f64, // weight of the network; the order-0 model has 1 - wm
 }
 
 impl Escape {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Escape { counts: [1; 256], n: 256, wm: 1.0 - ESC_PRIOR_Q }
     }
 
     /// Mixed cumulative frequencies from the network's (cum_in, total_in); returns the total.
-    fn mix(&self, cum_in: &[u32; 257], total_in: u32, out: &mut [u32; 257]) -> u32 {
+    pub fn mix(&self, cum_in: &[u32; 257], total_in: u32, out: &mut [u32; 257]) -> u32 {
         let scale = (TOT - 256) as f64;
         let (wm, wq) = (self.wm, 1.0 - self.wm);
         let inv_t = 1.0 / total_in as f64;
@@ -175,7 +175,7 @@ impl Escape {
         out[256]
     }
 
-    fn update(&mut self, b: usize, cum_in: &[u32; 257], total_in: u32) {
+    pub fn update(&mut self, b: usize, cum_in: &[u32; 257], total_in: u32) {
         let pm = (cum_in[b + 1] - cum_in[b]) as f64 / total_in as f64;
         let q = self.counts[b] as f64 / self.n as f64;
         let a = self.wm * pm;
