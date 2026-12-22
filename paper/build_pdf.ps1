@@ -5,6 +5,8 @@
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 Push-Location $here
 try {
+  # a stray control character (e.g. a mangled backslash-r in a cross-reference) must not reach the PDF
+  if (Get-Command python -ErrorAction SilentlyContinue) { python check_tex.py; if ($LASTEXITCODE -ne 0) { throw 'check_tex.py found control characters in the sources.' } }
   if (Get-Command tectonic -ErrorAction SilentlyContinue) {
     tectonic -X compile paper.tex
   } elseif (Get-Command pdflatex -ErrorAction SilentlyContinue) {

@@ -34,7 +34,7 @@ Code: \url{https://github.com/DaniDevML/LoraPack}}}
 Neural lossless compressors predict each byte with a learned model and encode it with an arithmetic coder. We study a variant in which sender and receiver share a general-purpose \emph{base model}, and the sender may
 overfit low-rank adapters (LoRA) to the file being sent and transmit them with the payload. The adapters are an explicit cost, so the sender searches over adapter configurations, including none, and keeps the smallest output.
 The system is implemented from scratch in Rust, with GPU training and a CPU coder designed to be bit-exact across machines (decoding was checked on Windows, macOS and Linux, on x86-64 and arm64). The 1.3M-parameter base model mixes
-the previous 12 bytes with 13 adaptive history predictors and is trained on 220\,MB of public data (enwik8, C4, CodeParrot). Test data are disjoint from training data by file and byte range, and the Canterbury, Calgary and Silesia corpora were used for no design decision.
+the previous 12 bytes with 13 adaptive history predictors and is trained on 220\,MB of public data (enwik8, C4, CodeParrot). Test data are disjoint from training data by file and byte range, and the Canterbury, Calgary and Silesia corpora were used neither for training nor for validation.
 Total output relative to the strongest of eight baselines: $-$18.8\% on enwik8 (PPMd), $-$22.2\% on C4 web text and $-$21.9\% on Python (zstd with a dictionary trained on the same data), $-$6.7\% on Canterbury (Brotli),
 $-$0.9\% on Calgary (PPMd), and +17.1\% on the first MiB of each Silesia file (PPMd). Splitting the corpus files by data type, a division made after seeing results and therefore only descriptive, Lorapack is $-$5.6\% on 23 text-like files
 (smallest on 19) and +20.4\% on 13 binary files (smallest on none). Per-file adapters add 0.3\% on 1\,MB in-distribution files and nothing on small ones, but 0.3--41\% per file on text unlike the training data; on binary data they reduce the base model's output by 26\%,
@@ -68,11 +68,11 @@ equally clear: the parameters must be transmitted, so the relevant quantity is t
 We ask a narrow, empirical question: \textbf{if a sender may overfit low-rank adapters~\cite{lora} to a file on top of a shared base model, and
 must pay for them in the compressed file, how much does it help?} A first version of this work answered it on files drawn from the author's own
 computer, with design decisions taken while looking at the test set. That is not a trustworthy measurement. This version redoes the study
-with public datasets, fixed splits and a held-out test that was coded twice (Section~ef{sec:setup} lists what changed in between).
+with public datasets, fixed splits and a held-out test that was coded twice (Section~\ref{sec:setup} lists what changed in between).
 
 \textbf{Contributions.} (i) A complete from-scratch Rust implementation of a base-model-plus-LoRA lossless compressor, with GPU training and
 deterministic CPU coding. (ii) A reproducible evaluation protocol on public data: training on enwik8, C4 and CodeParrot; validation on held-out parts
-of the same; a held-out test (coded twice, Section~ef{sec:setup}) on held-out parts and on three standard benchmark corpora that share no data with training; a contamination
+of the same; a held-out test (coded twice, Section~\ref{sec:setup}) on held-out parts and on three standard benchmark corpora that share no data with training; a contamination
 check; comparison against gzip, bzip2, xz, zstd -22 (including dictionaries trained on the same training data), Brotli and PPMd, with published PAQ and cmix figures for reference; every output round-trip
 verified. (iii) Ablations on the validation split of the adaptive predictors, of model width and training length, and of training-set size.
 (iv) An account of what per-file adaptation contributes, which is little in distribution but large on text unlike the training data, and of where the model fails, which is on binary data.
@@ -416,7 +416,7 @@ kilobytes of payload. The validation split showed the same (Section~\ref{sec:val
 \end{table}
 
 Out of distribution the picture is different. On the 23 text-like benchmark files the search chose adapters for 19, saving 0.3--41\% per file (mean 10.0\%; 11.3\% of the total).
-The base model alone is about 5\% behind the best baseline there (PPMd) and 1\% ahead of \tool{xz}; with adapters the total is 5.6\% below PPMd. Examples: \tool{lcet10} ($-9.2\%$),
+The base model alone is 6.4\% behind the best baseline there (PPMd) and 7.3\% ahead of \tool{xz}; with adapters the total is 5.6\% below PPMd. Examples: \tool{lcet10} ($-9.2\%$),
 \tool{plrabn12} ($-16.0\%$), \tool{dickens} ($-13.2\%$), \tool{bib} ($-7.4\%$). The largest gains are on text that differs most from Wikipedia, web pages and Python: literary and technical
 prose, a bibliography, a chemical database. On the 13 binary files all searches chose adapters, which reduce the output by 25.9\% on average relative to the base model with the escape of
 Section~\ref{sec:escape}; the result is still 20.4\% above the best baseline. Adapters thus turn an unfamiliar-data failure into a usable result, but they do not close the gap to compressors that
@@ -604,7 +604,7 @@ online and transmitted adaptation, and wider cross-machine determinism tests.
 \section*{Reproducibility and Data Availability}
 Source code (GPL-3.0-or-later), the benchmark scripts and the raw per-file results are available at \url{https://github.com/DaniDevML/LoraPack} (\tool{src/}, \tool{tools/}, \tool{bench/}, \tool{bench/results/}). All data is public: \tool{bench/prepare\_data.py} downloads and
 splits it, \tool{examples/overlap.rs} and \tool{bench/drop\_near\_duplicates.py} apply the contamination filter, \tool{lorapack export-feats} and \tool{tools/gpu\_train.py} train the model, and \tool{bench/run\_all.sh}, \tool{bench/bench\_online.sh} and \tool{bench/make\_tables.py} run the test and
-build the tables. The trained base model is published as a GitHub release (\tool{base-v1}, SHA-256 in \tool{bench/results/base\_sha256.txt}) and a continuous-integration workflow (\tool{.github/workflows/ci.yml}) runs the unit tests on four platforms and the cross-machine decoding test with that model.
+build the tables. The trained base model is published as a GitHub release (\tool{base-v1}, SHA-256 in \tool{bench/results/base\_sha256.txt}) under the Apache License 2.0 (the source code is GPL-3.0-or-later) and a continuous-integration workflow (\tool{.github/workflows/ci.yml}) runs the unit tests on four platforms and the cross-machine decoding test with that model.
 The configuration is given in Appendix~B.
 
 \section*{Use of AI Assistance}

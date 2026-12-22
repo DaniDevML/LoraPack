@@ -227,6 +227,10 @@ redistribute it and/or modify it under the terms of that license. It is distribu
 useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
 PURPOSE.
 
+**The trained base model weights** (the [`base-v1` release](https://github.com/DaniDevML/LoraPack/releases/tag/base-v1)) are released under the
+[Apache License 2.0](LICENSE-MODEL), separately from the GPL-licensed code; see [`NOTICE`](NOTICE). The weights were trained on third-party data
+(below); the Apache licence covers the weights as released by the author and does not change the licences of that data.
+
 The datasets keep their own licenses (enwik8: Wikipedia, CC BY-SA; C4: ODC-By; CodeParrot: the original repositories'
 licenses; Canterbury, Calgary, Silesia: free for research use). They are downloaded, not redistributed here.
 

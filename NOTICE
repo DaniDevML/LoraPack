@@ -1,0 +1,8 @@
+Lorapack base model weights (the file lorapack_base_h768.ncb in the base-v1 release)
+Copyright 2026 Daniel Rotkopf
+
+The weights are licensed under the Apache License, Version 2.0 (see LICENSE-MODEL).
+The Lorapack source code is licensed separately under the GNU General Public License v3.0 or later (see LICENSE).
+
+The weights were trained on Wikipedia text (enwik8), C4 web text and CodeParrot Python files. Those datasets keep their own
+licences and terms; the Apache License above covers the weights as released by the author and does not change them.
