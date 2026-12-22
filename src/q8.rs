@@ -301,6 +301,53 @@ impl Q8 {
     }
 }
 
+
+// ------------------------------------------------------------------------------------------------
+// Escape: a fixed-share mixture of the network and an adaptive order-0 model, in integer arithmetic only (so that the CPU and the
+// GPU agree bit for bit). The weight of the network is `wm` (units of 2^-16); probabilities are in units of 2^-24.
+pub const ESC_W: u64 = 1 << 16;
+const ESC_SHARE_SHIFT: u32 = 10; // fixed share alpha = 2^-10 per byte
+const ESC_PRIOR_SHIFT: u32 = 6; // initial weight of the order-0 model: 2^-6
+const ESC_INC: u32 = 16;
+pub const MAX_BLOCK: usize = 1 << 26; // keeps the order-0 counts inside u32
+
+pub struct Escape {
+    counts: [u32; 256],
+    n: u64,
+    wm: u64,
+}
+
+impl Escape {
+    pub fn new() -> Escape {
+        Escape { counts: [1; 256], n: 256, wm: ESC_W - (ESC_W >> ESC_PRIOR_SHIFT) }
+    }
+
+    /// Mixed cumulative frequencies from the network's (cum_in, total_in); returns the total (<= TOT).
+    pub fn mix(&self, cum_in: &[u32; 257], total_in: u32, out: &mut [u32; 257]) -> u32 {
+        let (wm, wq) = (self.wm, ESC_W - self.wm);
+        let ti = total_in as u64;
+        out[0] = 0;
+        for i in 0..256 {
+            let pm = (((cum_in[i + 1] - cum_in[i]) as u64) << 24) / ti;
+            let q = ((self.counts[i] as u64) << 24) / self.n;
+            let p = (wm * pm + wq * q) >> 16;
+            out[i + 1] = out[i] + 1 + ((p * (TOT as u64 - 256)) >> 24) as u32;
+        }
+        out[256]
+    }
+
+    pub fn update(&mut self, b: usize, cum_in: &[u32; 257], total_in: u32) {
+        let pm = (((cum_in[b + 1] - cum_in[b]) as u64) << 24) / total_in as u64;
+        let q = ((self.counts[b] as u64) << 24) / self.n;
+        let a = self.wm * pm;
+        let c = (ESC_W - self.wm) * q;
+        let w = (a << 16) / (a + c);
+        self.wm = w - (w >> ESC_SHARE_SHIFT) + (ESC_W >> (ESC_SHARE_SHIFT + 1));
+        self.counts[b] += ESC_INC;
+        self.n += ESC_INC as u64;
+    }
+}
+
 pub struct Q8Scratch {
     z: Vec<i32>,
     h1: Vec<u8>,
@@ -327,15 +374,18 @@ pub fn encode_block(m: &Q8, data: &[u8]) -> Vec<u8> {
     let mut ctx = vec![0u16; m.k];
     let mut feats = [0u16; NP];
     let mut pr = Predictors::new(data.len());
-    let mut cum = [0u32; 257];
+    let (mut cum, mut cum2) = ([0u32; 257], [0u32; 257]);
+    let mut esc = Escape::new();
     let mut e = Encoder::new();
     for t in 0..data.len() {
         pr.predict(&data[..t], &mut feats);
         context(data, t, m.k, &mut ctx);
         m.forward(&mut s, &ctx, &feats);
         let total = m.cum_freqs(&s.lg, &mut cum);
+        let total2 = esc.mix(&cum, total, &mut cum2);
         let b = data[t] as usize;
-        e.encode(cum[b], cum[b + 1] - cum[b], total);
+        e.encode(cum2[b], cum2[b + 1] - cum2[b], total2);
+        esc.update(b, &cum, total);
         pr.update(&data[..t + 1]);
     }
     e.finish()
@@ -346,7 +396,8 @@ pub fn decode_block(m: &Q8, payload: &[u8], n: usize) -> Vec<u8> {
     let mut ctx = vec![0u16; m.k];
     let mut feats = [0u16; NP];
     let mut pr = Predictors::new(n);
-    let mut cum = [0u32; 257];
+    let (mut cum, mut cum2) = ([0u32; 257], [0u32; 257]);
+    let mut esc = Escape::new();
     let mut out: Vec<u8> = Vec::with_capacity(n);
     let mut d = Decoder::new(payload);
     for t in 0..n {
@@ -354,9 +405,11 @@ pub fn decode_block(m: &Q8, payload: &[u8], n: usize) -> Vec<u8> {
         context(&out, t, m.k, &mut ctx);
         m.forward(&mut s, &ctx, &feats);
         let total = m.cum_freqs(&s.lg, &mut cum);
-        let target = d.target(total);
-        let sym = cum.partition_point(|&c| c <= target) - 1;
-        d.consume(cum[sym], cum[sym + 1] - cum[sym]);
+        let total2 = esc.mix(&cum, total, &mut cum2);
+        let target = d.target(total2);
+        let sym = cum2.partition_point(|&c| c <= target) - 1;
+        d.consume(cum2[sym], cum2[sym + 1] - cum2[sym]);
+        esc.update(sym, &cum, total);
         out.push(sym as u8);
         pr.update(&out);
     }
@@ -364,7 +417,7 @@ pub fn decode_block(m: &Q8, payload: &[u8], n: usize) -> Vec<u8> {
 }
 
 fn block_bounds(n: usize, nblocks: usize) -> Vec<(usize, usize)> {
-    let bl = n.div_ceil(nblocks.max(1)).max(1);
+    let bl = n.div_ceil(nblocks.max(1)).clamp(1, MAX_BLOCK);
     (0..n.div_ceil(bl)).map(|i| (i * bl, ((i + 1) * bl).min(n))).collect()
 }
 

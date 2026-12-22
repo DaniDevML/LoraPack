@@ -376,15 +376,46 @@ def enc_shift_low(st, s, out, op):
     st[s, 4] = uint64(0)
 
 
+@cuda.jit(device=True)
+def esc_mix(s, total_in, cum, cum2, cnt, nn, wm):
+    """Integer fixed-share mixture of the network and an adaptive order-0 model (port of Escape::mix in src/q8.rs)."""
+    w_m = wm[s]
+    wq = uint64(65536) - w_m
+    ti = uint64(total_in)
+    n = nn[s]
+    cum2[s, 0] = uint32(0)
+    for i in range(256):
+        pm = (uint64(cum[s, i + 1] - cum[s, i]) << uint64(24)) // ti
+        q = (uint64(cnt[s, i]) << uint64(24)) // n
+        p = (w_m * pm + wq * q) >> uint64(16)
+        cum2[s, i + 1] = cum2[s, i] + uint32(1) + uint32((p * uint64(TOT - 256)) >> uint64(24))
+    return cum2[s, 256]
+
+
+@cuda.jit(device=True)
+def esc_update(s, b, total_in, cum, cnt, nn, wm):
+    ti = uint64(total_in)
+    pm = (uint64(cum[s, b + 1] - cum[s, b]) << uint64(24)) // ti
+    q = (uint64(cnt[s, b]) << uint64(24)) // nn[s]
+    a = wm[s] * pm
+    c = (uint64(65536) - wm[s]) * q
+    w = (a << uint64(16)) // (a + c)
+    wm[s] = w - (w >> uint64(10)) + uint64(32)
+    cnt[s, b] += uint32(16)
+    nn[s] += uint64(16)
+
+
 @cuda.jit
-def k_encode(lg, feats, fidx, wb, exp_tab, syms, tpos, valid, st, out, op, cum, wtmp, S):
+def k_encode(lg, feats, fidx, wb, exp_tab, syms, tpos, valid, st, out, op, cum, wtmp, cum2, cnt, nn, wm, S):
     """One symbol per stream. st[s] = [low_lo, range, cache, cache_size, carry]."""
     s = cuda.grid(1)
     if s < S and valid[s] != 0:
-        total = cum_from_logits(lg, s, feats, fidx[s], 0, wb, exp_tab, cum, wtmp)
+        total_in = cum_from_logits(lg, s, feats, fidx[s], 0, wb, exp_tab, cum, wtmp)
+        total = esc_mix(s, total_in, cum, cum2, cnt, nn, wm)
         b = int64(syms[s])
-        cl = uint64(cum[s, b])
-        fr = uint64(cum[s, b + 1] - cum[s, b])
+        cl = uint64(cum2[s, b])
+        fr = uint64(cum2[s, b + 1] - cum2[s, b])
+        esc_update(s, b, total_in, cum, cnt, nn, wm)
         r = st[s, 1] // uint64(total)
         add = r * cl
         lo = st[s, 0]
@@ -399,11 +430,12 @@ def k_encode(lg, feats, fidx, wb, exp_tab, syms, tpos, valid, st, out, op, cum, 
 
 
 @cuda.jit
-def k_decode(lg, feats, fidx, wb, exp_tab, hist, tpos, valid, dst, data, dpos, cum, wtmp, S):
+def k_decode(lg, feats, fidx, wb, exp_tab, hist, tpos, valid, dst, data, dpos, cum, wtmp, cum2, cnt, nn, wm, S):
     """Decode one symbol per stream. dst[s] = [code, range, r]; data: compressed bytes of all blocks, dpos[s] read position."""
     s = cuda.grid(1)
     if s < S and valid[s] != 0:
-        total = cum_from_logits(lg, s, feats, fidx[s], 0, wb, exp_tab, cum, wtmp)
+        total_in = cum_from_logits(lg, s, feats, fidx[s], 0, wb, exp_tab, cum, wtmp)
+        total = esc_mix(s, total_in, cum, cum2, cnt, nn, wm)
         r = dst[s, 1] // uint64(total)
         tg = dst[s, 0] // r
         if tg > uint64(total - 1):
@@ -412,13 +444,14 @@ def k_decode(lg, feats, fidx, wb, exp_tab, hist, tpos, valid, dst, data, dpos, c
         hi = 256
         while hi - lo > 1:  # largest sym with cum[sym] <= tg
             mid = (lo + hi) // 2
-            if uint64(cum[s, mid]) <= tg:
+            if uint64(cum2[s, mid]) <= tg:
                 lo = mid
             else:
                 hi = mid
         sym = lo
-        dst[s, 0] -= r * uint64(cum[s, sym])
-        dst[s, 1] = r * uint64(cum[s, sym + 1] - cum[s, sym])
+        esc_update(s, sym, total_in, cum, cnt, nn, wm)
+        dst[s, 0] -= r * uint64(cum2[s, sym])
+        dst[s, 1] = r * uint64(cum2[s, sym + 1] - cum2[s, sym])
         while dst[s, 1] < uint64(1 << 56):
             dst[s, 1] <<= uint64(8)
             nb = uint64(0)
@@ -471,7 +504,7 @@ def k_tick(step):
 
 # ------------------------------------------------------------------------------------------------ host driver
 def block_bounds(n, nblocks):
-    bl = max(1, -(-n // max(nblocks, 1)))
+    bl = min(max(1, -(-n // max(nblocks, 1))), 1 << 26)
     return [(i * bl, min((i + 1) * bl, n)) for i in range(-(-n // bl))] if n else []
 
 
@@ -547,6 +580,9 @@ def encode_blocks(model, dev, data, nblocks, tc=128):
     Z2 = cuda.device_array((S, h), np.int32); Zo = cuda.device_array((S, 256), np.int32)
     lg = cuda.device_array((S, 256), np.int32)
     cum = cuda.device_array((S, 257), np.uint32); wtmp = cuda.device_array((S, 256), np.uint32)
+    cum2 = cuda.device_array((S, 257), np.uint32)
+    cnt = cuda.to_device(np.ones((S, 256), np.uint32)); nn = cuda.to_device(np.full(S, 256, np.uint64))
+    wm = cuda.to_device(np.full(S, 65536 - 65536 // 64, np.uint64))
     cap = L * 2 + 64
     out = cuda.device_array((S, cap), np.uint8)
     op = cuda.to_device(np.zeros(S, np.int64))
@@ -569,7 +605,7 @@ def encode_blocks(model, dev, data, nblocks, tc=128):
         gemm_nt_exact[go[0], go[1]](H2, dev["wo"], Zo, S, 256, h)
         k_logits[(S * 256 + 255) // 256, 256](Zo, dev["bo"], dev["mo"], feats, fidx, dev["wb"], lg, S)
         k_bias[(S + 63) // 64, 64](feats, fidx, dev["wb"], lg, S)
-        k_encode[(S + 63) // 64, 64](lg, feats, fidx, dev["wb"], dev["exp"], syms, tpos, valid, dst, out, op, cum, wtmp, S)
+        k_encode[(S + 63) // 64, 64](lg, feats, fidx, dev["wb"], dev["exp"], syms, tpos, valid, dst, out, op, cum, wtmp, cum2, cnt, nn, wm, S)
     cuda.synchronize()
     stn, opn, outn = dst.copy_to_host(), op.copy_to_host(), out.copy_to_host()
     return [host_finish(int(stn[i, 0]), int(stn[i, 4]), int(stn[i, 1]), int(stn[i, 2]), int(stn[i, 3]), outn[i, :opn[i]].tolist()) for i in range(S)]
@@ -586,6 +622,9 @@ def decode_blocks(model, dev, payloads, lens):
     Z2 = cuda.device_array((S, h), np.int32); Zo = cuda.device_array((S, 256), np.int32)
     lg = cuda.device_array((S, 256), np.int32)
     cum = cuda.device_array((S, 257), np.uint32); wtmp = cuda.device_array((S, 256), np.uint32)
+    cum2 = cuda.device_array((S, 257), np.uint32)
+    cnt = cuda.to_device(np.ones((S, 256), np.uint32)); nn = cuda.to_device(np.full(S, 256, np.uint64))
+    wm = cuda.to_device(np.full(S, 65536 - 65536 // 64, np.uint64))
     blob = b"".join(payloads)
     data = cuda.to_device(np.frombuffer(blob + b"\0", np.uint8).copy())
     offs = np.cumsum([0] + [len(p) for p in payloads])
@@ -614,7 +653,7 @@ def decode_blocks(model, dev, payloads, lens):
         gemm_nt_exact[go[0], go[1]](H2, dev["wo"], Zo, S, 256, h)
         k_logits[(S * 256 + 255) // 256, 256](Zo, dev["bo"], dev["mo"], feats, fidx, dev["wb"], lg, S)
         k_bias[gs](feats, fidx, dev["wb"], lg, S)
-        k_decode[gs](lg, feats, fidx, dev["wb"], dev["exp"], hist, tpos, valid, dst, data, dpos, cum, wtmp, S)
+        k_decode[gs](lg, feats, fidx, dev["wb"], dev["exp"], hist, tpos, valid, dst, data, dpos, cum, wtmp, cum2, cnt, nn, wm, S)
         k_update_step[gs](hist, tpos, valid, st.tabs, st.mt, st.cur, st.pi, st.pw, st.masks, S)
         k_advance[gs](tpos, lens_d, valid, S)
     cuda.synchronize()
