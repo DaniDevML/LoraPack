@@ -1,12 +1,12 @@
 # Experiment: a GRU base model in place of the MLP
 
-Branch `exp/recurrent-base` (from `dev`; `dev` is untouched). This replaces the feed-forward base with a small gated recurrent
+This replaces the feed-forward base with a small gated recurrent
 network (GRU) of about the same size, keeps everything else (training data and splits, the 13 adaptive history predictors as inputs,
 the coder, the escape, CRC-32, the adapter search) and compares the two.
 
 ## Model
 
-| | MLP base (dev) | GRU base (this branch) |
+| | MLP base (dev) | GRU base |
 |---|---|---|
 | inputs per byte | 12 context bytes + 13 predictor bytes + 13 confidence buckets (16-d embeddings, 608 inputs) | previous byte (32-d) + the same 13 predictor bytes and 13 buckets (16-d each), 448 inputs |
 | body | 2 ReLU layers of 768 | one GRU layer, hidden state 432, carried from byte to byte |
@@ -85,7 +85,7 @@ whereas the MLP has two 768-wide layers where the first is lookups. The adapter 
 ## Reproducing
 
 ```
-python tools/gpu_train_gru.py --train E:/lorapack-data/gpu/train --val E:/lorapack-data/gpu/valsub --out gru.ncg --h 432 --steps 14000 --batch 128 --T 64 --lr 3e-3
+python tools/gpu_train_gru.py --train <data>/gpu/train --val <data>/gpu/valsub --out gru.ncg --h 432 --steps 14000 --batch 128 --T 64 --lr 3e-3
 cargo build --release
 target/release/lorapack eval  <dir> --base gru.ncg
 target/release/lorapack compress in out --base gru.ncg [--ranks 0,1,2 --qbits 4,5,6]

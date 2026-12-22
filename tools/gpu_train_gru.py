@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GPU (CUDA, via Numba) trainer for a GRU base model (experiment branch exp/recurrent-base).
+"""GPU (CUDA, via Numba) trainer for a GRU base model.
 
 The recurrent counterpart of tools/gpu_train.py. Same data (the exported predictor features of `lorapack export-feats`),
 same loss and the same 13 adaptive history predictors as inputs, but the 12 context bytes of the MLP are replaced by the

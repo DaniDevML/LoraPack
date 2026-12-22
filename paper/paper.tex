@@ -33,13 +33,15 @@ Code: \url{https://github.com/DaniDevML/LoraPack}}}
 
 Neural lossless compressors predict each byte with a learned model and encode it with an arithmetic coder. We study a variant in which sender and receiver share a general-purpose \emph{base model}, and the sender may
 overfit low-rank adapters (LoRA) to the file being sent and transmit them with the payload. The adapters are an explicit cost, so the sender searches over adapter configurations, including none, and keeps the smallest output.
-The system is implemented from scratch in Rust, with GPU training and a CPU coder designed to be bit-exact across machines (decoding was checked on Windows, macOS and Linux, on x86-64 and arm64). The 1.3M-parameter base model mixes
+The system is implemented from scratch in Rust, with GPU training and a CPU coder designed to be bit-exact across machines (and, in a follow-up, an integer-only variant that is bit-exact between GPU and CPU) (decoding was checked on Windows, macOS and Linux, on x86-64 and arm64). The 1.3M-parameter base model mixes
 the previous 12 bytes with 13 adaptive history predictors and is trained on 220\,MB of public data (enwik8, C4, CodeParrot). Test data are disjoint from training data by file and byte range, and the Canterbury, Calgary and Silesia corpora were used neither for training nor for validation.
 Total output relative to the strongest of eight baselines: $-$18.8\% on enwik8 (PPMd), $-$22.2\% on C4 web text and $-$21.9\% on Python (zstd with a dictionary trained on the same data), $-$6.7\% on Canterbury (Brotli),
 $-$0.9\% on Calgary (PPMd), and +17.1\% on the first MiB of each Silesia file (PPMd). Splitting the corpus files by data type, a division made after seeing results and therefore only descriptive, Lorapack is $-$5.6\% on 23 text-like files
 (smallest on 19) and +20.4\% on 13 binary files (smallest on none). Per-file adapters add 0.3\% on 1\,MB in-distribution files and nothing on small ones, but 0.3--41\% per file on text unlike the training data; on binary data they reduce the base model's output by 26\%,
 which is still 20\% above the best baseline. Adapters learned online while coding match or slightly beat transmitted ones in total. Encoding with the adapter search takes minutes per megabyte; decoding runs at about 80\,KB/s. The shared model (5.27\,MB) is not charged to the output, published cmix and PAQ8
 results are 22--36\% smaller than Lorapack on Calgary and Canterbury, and the base model was trained once.
+Two follow-up experiments with the same data, coder and test protocol (Section~\ref{sec:variants}) replace the base model. A GRU of the same size is 10.6\% smaller on enwik8 but worse on Python and six times slower to decode; adapters on its output layer still help on out-of-distribution files.
+A 12M-parameter network in pure integer arithmetic (int8, quantization-aware training, integer probability tables) is 4.3\% smaller than the MLP on enwik8, 4.6\% on web text and 5.1\% on Python, and 0.7\% larger on the pooled benchmark files. It is bit-exact between a GPU and a CPU, checked on ten files in both directions, but the GPU gave no speed advantage on the card used.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -180,10 +182,11 @@ predictor features exported by the Rust code, so both trainers see identical inp
 parameter group, and trained with the original configuration (543k parameters, 20{,}000 steps) it reaches the same validation loss as the CPU
 trainer (1.853 vs.\ 1.852 bits/byte) in 3 instead of 16 minutes. The GPU trainer is what made 100{,}000-step runs and wider models affordable.
 
-\emph{Coding is deliberately not done on the GPU.} The decoder must reproduce the encoder's probabilities exactly, which the fixed-order CPU
+\emph{Coding is deliberately not done on the GPU} for the floating-point model. The decoder must reproduce the encoder's probabilities exactly, which the fixed-order CPU
 arithmetic of Section~\ref{sec:det} guarantees and GPU floating point (different devices, drivers, kernel selection, reduction orders) does not.
 Decoding is also strictly one byte at a time, a batch of one, for which a model this small is faster on the CPU than any kernel-launch sequence.
-Weights trained on the GPU are saved in the format the Rust code loads, and all reported sizes come from the CPU coder.
+Weights trained on the GPU are saved in the format the Rust code loads, and all reported sizes of the main results come from the CPU coder.
+Section~\ref{sec:int} describes a variant in which the network itself is integer-only, which removes the first objection (not the second).
 
 \textbf{Efficient inference.} With the base frozen, the first layer is a sum of precomputed table rows (one per input slot). Layers two and three
 are computed column-wise, skipping zero ReLU activations. Matrix kernels use an AVX2 path when available.
@@ -243,12 +246,26 @@ on Windows x86-64, macOS on Apple silicon, Linux on aarch64, and Linux x86-64 wi
 All of these decodes succeeded. This covers three instruction sets and two kernel paths for one pair of compiler versions and a few kilobytes of data. It is evidence, not a proof, for the
 benchmark-size files.
 
+\subsection{Variants of the base model}\label{sec:int}
+Two further base models were built after the main study, to test two questions raised by it: does a recurrent network do better than an MLP of the same size, and can the coder run on a GPU without losing exactness. Both keep the inputs (previous bytes, the 13 predictors' bytes and confidence buckets), the training data and splits, the range coder, the escape and the file format family; they differ only in the network.
+Both are selected by the header of the base file, and the code is in \tool{src/gru.rs} and \tool{src/q8.rs}.
+
+\textbf{GRU base.} One gated recurrent unit layer~\cite{cho14,chung15} with 432 hidden units replaces the two ReLU layers. Its input is a 32-dimensional embedding of the previous byte plus the same 13 predictor-byte and 13 confidence embeddings (448 inputs), the hidden state is carried from byte to byte, and the output layer is as before: 1{,}320{,}040 parameters, 5.3\,MB.
+It is trained by truncated back-propagation through time on the GPU (\tool{tools/gpu\_train\_gru.py}: 128 parallel streams of 64 bytes, hidden state carried across windows, Adam with cosine decay, gradient clipping), with a hand-derived backward pass checked against finite differences; 14{,}000 steps (115\,M bytes, 1.6 passes over the training split). CPU inference is deterministic in the same way as the MLP: the input projections are table lookups, and the recurrent step is one dense $432\times1296$ product with fixed accumulation order.
+Adapters are placed on the output layer only: the search runs the network once over the file, stores the hidden states, and trains the adapter on them, so no back-propagation through time is needed and decoding recomputes $b_o+W_oh$ in the encoder's order. Adapting the recurrent weights was not tried.
+
+\textbf{Integer-only base ("int8").} The MLP, enlarged to two layers of 3072 units (12{,}160{,}664 parameters, 12.2\,MB), is executed entirely in integer arithmetic. Weights are int8 with one scale per output row, embeddings int8 with one shared scale, hidden activations are integers in $[0,127]$.
+Products accumulate in int32 (the first layer is again a sum of table rows); between layers, $h=\mathrm{clamp}((zM+2^{29})\gg30,0,127)$ with an integer multiplier $M$ per row, in 64-bit intermediates. The output logits are integers in units of $2^{-5}$ nat, the softmax weights come from a 768-entry integer table of $\exp$, and frequencies are $1+\lfloor w(2^{22}-256)/\sum w\rfloor$ in integer division. The escape of Section~\ref{sec:escape} is reimplemented with integer weights ($2^{-16}$) and probabilities ($2^{-24}$), so that nothing between the input bytes and the range coder is floating point.
+The network is trained with quantization-aware training (\tool{tools/qat\_train.py}): the forward pass uses fake-quantized weights and activations (activations clipped to $[0,8]$ and rounded to 127 levels), gradients pass straight through the rounding to float master weights, and the scales are refreshed every 20 steps. An exported model reproduces the training simulation to within $10^{-4}$ bits per byte (2.3881 against 2.3880 on a small test model).
+A file is cut into $B$ independent blocks (each with its own predictors and range-coder stream; $B=1$ by default) so that a GPU can code many blocks at once, and the container (mode 6) records their lengths.
+
+\textbf{GPU coding.} A Numba/CUDA encoder and decoder implement the integer pipeline with our own kernels and no cuBLAS: the predictors, the first-layer gathers, requantization, probabilities and the range coder (the 64-bit \tool{low} register as a word plus a carry flag). The integer matrix products use an exact trick: int8 values are held in \tool{float32}, at most 512 products are summed before the partial sum is flushed to int32, and since every partial sum stays below $2^{24}$ the float32 additions are exact. The result is bit-identical to int32 accumulation, so the GPU's output equals the CPU's by construction rather than by a tolerance.
 
 %% ------------------------------------------------------------------
 \section{Experimental Setup}\label{sec:setup}
 
 \subsection{Hardware and software}
-Intel Core i7-8700 (6 cores, 12 threads), 32\,GB RAM, NVIDIA GeForce GTX 1060 6\,GB (training only), Windows 10, Rust 1.100.1, Python 3.11 with
+Intel Core i7-8700 (6 cores, 12 threads), 32\,GB RAM, NVIDIA GeForce GTX 1060 6\,GB (training; also the GPU coding experiment of Section~\ref{sec:variants}), Windows 10, Rust 1.100.1, Python 3.11 with
 Numba. Baselines: gzip 1.13, bzip2 1.0.8, xz 5.6.4, zstd 1.5.7 and Brotli 1.1.0, at their strongest standard settings (\tool{gzip -9},
 \tool{bzip2 -9}, \tool{xz -9e}, \tool{zstd -{}-ultra -22}, \tool{brotli -q 11 -w 24}).
 
@@ -336,6 +353,7 @@ Each file was compressed, decompressed and compared byte-for-byte; any mismatch 
 \item The split of the benchmark files into text-like and binary was made after seeing the first run, from the corpus documentation (Table~\ref{tab:split}); \tool{pic} is counted once because it is identical to \tool{ptt5}.
 \item The repeated-seed runs cover only the files on which the first run chose adapters (enwik8 and text-like corpus files), a choice made from the first run's results.
 \item For online adaptation the headline configuration was fixed from validation runs before any test file was coded in that mode; the other three configurations were run on test files, and the per-file ``best of four'' is selected on test data and reported as such.
+\item The follow-up experiments of Section~\ref{sec:variants} were run after the second test run and coded the same test files a third and fourth time. Their architectures were fixed in advance (GRU width chosen to match the MLP's parameter count; int8 width chosen for the time available), each was trained once, and the model coded in the tables is the last checkpoint of a fixed training budget, not selected on test results. One choice was influenced by test data: a dry run of the benchmark on a mid-training int8 checkpoint showed the integer model without an escape coding Canterbury at 5.49 bits per byte (against 2.57 with it), so the integer escape was added; its constants are those of the floating-point escape, unchanged.
 \item The smoke test of the first benchmark script on the Canterbury corpus used an intermediate base model (384 hidden units, base only); no decision was based on it.
 \end{itemize}
 
@@ -549,6 +567,48 @@ Base-only compression takes as long as decoding. Online adaptation costs about 1
 for a 1\,MB enwik8 piece in the first test run, which ran these suites alone. The suites of the second run, and all benchmark-corpus runs, were executed several at a time to save wall-clock time, so the compression times in the TSV files
 (up to many minutes for a 0.5\,MB binary file) are inflated and are not a measurement. Training the base model took 40 minutes on the GPU (100{,}000 steps, $H=768$). The baselines are orders of magnitude faster at coding, and we did not time them.
 
+\subsection{Other base models: a recurrent network and a larger integer network}\label{sec:variants}
+Table~\ref{tab:variants} repeats the test run with the two variants of Section~\ref{sec:int}. All columns use the same files, escape and CRC-32; the int8 model is coded as a single block without adapters. Calgary's \tool{pic} (identical to \tool{ptt5}) is left out because the GRU runs skipped it, so the Calgary row differs slightly from Table~\ref{tab:main}.
+
+\begin{table*}[!t]
+\centering
+\caption{Bits per byte on the held-out test suites for the MLP of the main study, a GRU of the same size and a 12M-parameter integer network (lower is better; best of the three base-only columns in bold). ``+LoRA'' is the best candidate of the adapter search per file; ``+LoRA out'' restricts the adapters to the output layer, the only place the GRU has them. The int8 model has no adapters.}
+\label{tab:variants}
+\small
+\input{generated/tab_variants.tex}
+\end{table*}
+
+\textbf{Recurrent base.} The GRU is clearly better on text close to its training data: the enwik8 test split drops from 1.679 to 1.501 bits per byte (1{,}049{,}464 to 938{,}021 bytes, $-10.6$\%), web text by 3.5\% (1.895 to 1.828); on the validation split the pooled loss falls from 1.741 to 1.593. It is 7.6\% worse on Python (the MLP's window of 12 bytes plus predictors suffices there) and no better on binary data, so the pooled total of all 83 files is the same (2.879 against 2.878 bits per byte). For orientation, NNCP's small LSTM (542k parameters) is reported at 1.64 bits per byte on enwik8~\cite{bellard}; that figure is for the whole 100\,MB file with its own split and is not directly comparable to our 5\,MB test split (1.674 for the MLP with adapters, 1.496 for the GRU).
+The price is speed: decoding runs at 12\,KB/s on one core against 76\,KB/s, because the recurrent step cannot be turned into table lookups. One training run of 1.9 hours was used for each; the GRU's training loss was still decreasing.
+
+\emph{Do adapters still help on a recurrent base?} Yes, where the file differs from the training data. With adapters on the output layer, the search chose an adapter for 39 of the 83 files and saved 1{,}263{,}093 bytes (14.6\% of the GRU's base-only output): Canterbury 2.546 to 1.370, Calgary 2.574 to 2.171, Silesia 3.658 to 3.203, enwik8 1.501 to 1.496, and none of the 42 web and Python files. To compare like with like, the MLP was also searched with output-layer adapters only: 28 files, 218{,}168 bytes (2.5\%), pooled 2.806. The GRU's output-layer adapters (pooled 2.459) recover most of what the MLP gets from adapters on all layers (2.337, 36 files, 1{,}625{,}844 bytes): the recurrent state gives a rank-one correction of the output layer more to work with.
+
+\textbf{Integer base.} The 12M-parameter integer network, trained for 9.2 hours on 223\,M byte positions (about one pass over the training split), is smaller than the MLP base on enwik8 (1.607 against 1.679 bits per byte, $-4.3$\%), web text (1.808 against 1.895) and Python (1.162 against 1.224), and about equal on the binary-heavy corpora (Canterbury 2.553 against 2.542, Calgary 2.614 against 2.591, Silesia 3.645 against 3.580), so the pooled total is 0.7\% larger (2.898 against 2.878). It stays behind the GRU on enwik8 (1.501). Quantization costs little: the exported integer model matched the training simulation to $10^{-4}$ bits per byte on a small model, and on the validation split the integer engine measured 1.663 bits per byte (without escape; 1.741 for the MLP). A checkpoint at one third of the training budget had been at 1.690 on enwik8; the learning-rate decay at the end was worth 0.08 bits per byte.
+The model has nine times the parameters of the MLP and was trained for 9.2 hours rather than 40 minutes, so this is not a like-for-like architecture comparison. It is consistent with the observation of Section~\ref{sec:valsel} that the smaller models are limited by capacity on text; it does not extend to binary data.
+
+\textbf{Cross-device exactness and speed.} For ten files (text, Python and binary; 3.7\,KB to 1\,MB; 1 to 1024 blocks) the file written by the GPU was byte-identical to the file written by the CPU, the CPU decoded the GPU's file (also through the portable, non-AVX2 code path), and the GPU decoded the CPU's file, with no mismatch; the whole 84-file benchmark round-trips on the CPU. Table~\ref{tab:variantspeed} gives speed, measured on 1\,MB of enwik8 on an otherwise idle machine.
+The GPU path does not beat the CPU: with 256 blocks it reaches 24.7\,KB/s, the same as one CPU core (24.6\,KB/s), against 149\,KB/s for 12 CPU threads. The exact float32 product reaches only a fraction of the card's peak (about 19\,MFLOP are needed per byte), the card has no int8 instruction usable from Numba, and the CPU engine skips the roughly 60\% of activations that are zero. Throughput levels off between 256 and 1024 blocks, so it is compute bound. Parallelism costs compression, because blocks do not share predictors or history: on a 1\,MB enwik8 file, 1 block gives 1.645 bits per byte, 256 blocks 1.783 (+8.4\%) and 1024 blocks 1.911 (+16\%).
+
+\begin{table}[!t]
+\centering
+\caption{Coding speed in KB/s on 1\,MB of enwik8 (single process unless stated).}
+\label{tab:variantspeed}
+\small
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Configuration & Encode & Decode \\
+\midrule
+MLP, 1 core & 79 & 76 \\
+GRU, 1 core & 12 & 12 \\
+int8 12M, 1 core, 1 block & 24.6 & 24.0 \\
+int8 12M, 1 core, portable path & & 19.6 \\
+int8 12M, 12 threads, 256 blocks & 149 & 149 \\
+int8 12M, GPU (GTX 1060), 256 blocks & 24.7 & 24.6 \\
+int8 12M, GPU, 1024 blocks & 26.2 & 26.1 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
 \subsection{Differences from the first version of this study}
 The first version evaluated 19 files drawn from the author's computer and reported 27.5\% smaller output than \tool{gzip -9} for a model with
 543k parameters; there was no validation set and the adapters contributed 2.3\%, mostly on one out-of-distribution file. Those numbers are not comparable
@@ -575,6 +635,9 @@ compressors \emph{given a shared prior} against compressors given none or a smal
 
 \textbf{Speed.} The method is sequential at decoding time (about 77--81\,KB/s here) and orders of magnitude slower than DEFLATE, which limits it to settings where size matters far more than time.
 
+\textbf{Other base networks.} The follow-up experiments (Section~\ref{sec:variants}) show that the choice of base network matters more than the adapters on text: a GRU of the MLP's size is 10.6\% smaller on enwik8, and a 12M-parameter integer network 4.3\% smaller, while neither helps on binary data and the GRU is worse on Python. A recurrent network costs a factor of six in decoding speed; the integer network costs a factor of three on one core and, because of the integer arithmetic, can be coded on a GPU and a CPU interchangeably, which a floating-point network cannot guarantee. We did not find a speed advantage for the GPU.
+Adapters keep their value on the recurrent base, and an output-layer adapter on the GRU recovers most of what adapters on all layers give the MLP, which suggests that the gain from adapters depends on what the output layer can see. A recurrent network with adapters on its inner layers, a larger GRU or LSTM, and an integer GRU were not tried.
+
 \textbf{Transfer learning from existing models.} Instead of training a base model, one could adapt a pretrained language model, as in~\cite{deletang}. We did not: such models are much larger, running them on the CPU at byte granularity is slow, and bit-exact decoding across
 machines is harder to guarantee for a large floating-point network. It is the natural next step if the base model's training cost is the concern.
 
@@ -588,6 +651,7 @@ machines is harder to guarantee for a large floating-point network. It is the na
 \item \textbf{Unequal priors.} The base model (5.27\,MB) is larger than the biggest zstd dictionary (2.17\,MB), and neither is charged to the output; PPMd, xz and Brotli have no trained prior (Brotli ships a built-in dictionary).
 \item \textbf{Truncated Silesia files and a mirrored Canterbury archive.} Silesia was used as the first 1\,MiB of each file, because neural decoding of 211\,MB is impractical; the Canterbury and Calgary archives were fetched from an Internet Archive copy.
 \item \textbf{Cross-machine decoding is tested, but narrowly.} Samples encoded once on x86-64 Linux decode correctly on Windows, macOS (arm64), Linux aarch64 and a forced portable x86-64 path (Section~\ref{sec:det}), for three small files and one compiler version; the benchmark files themselves were decoded on one machine only.
+\item \textbf{Variants are single runs with unequal budgets.} The GRU and the integer network were each trained once, for different times (1.9\,h and 9.2\,h, partly on a shared GPU) and, for the integer network, with nine times the parameters; the differences between them and with the MLP are not controlled comparisons of architecture. The integer network has no adapter search, and its GPU path was measured on one card only.
 \item \textbf{Choices after seeing test runs.} The test set was coded twice, and several choices followed the first run (Section~\ref{sec:setup}, ``Choices made after seeing test results''), including a test-selected grid for online adaptation.
 \end{enumerate}
 
@@ -599,12 +663,13 @@ test data disjoint by file and byte range. Against the strongest of eight baseli
 training data; adapters learned online while coding match them in total ($-$0.2\% on text, $-$1.8\% on binary), and the search is stable across seeds (total spread at most 0.40\%).
 Encoding with the adapter search takes minutes per megabyte on 12 threads; decoding runs at about 77--81\,KB/s on one core. The evidence is limited by one training run, by the unaccounted size of the shared model (5.27\,MB), by published rather than
 measured PAQ and cmix figures (22--36\% smaller than Lorapack on Calgary and Canterbury), by a model trained on text only, and by choices made after a first look at the test results. Natural next steps are a broader training mix including binary data, running PAQ-family compressors on the same files, combining
-online and transmitted adaptation, and wider cross-machine determinism tests.
+online and transmitted adaptation, and wider cross-machine determinism tests. Two follow-up experiments (Section~\ref{sec:variants}) replace the base network: a GRU of the same size is 10.6\% smaller on enwik8 and 6 times slower to decode, and a 12M-parameter integer network is 4.3\% smaller on enwik8 and bit-exact between GPU and CPU, without a speed gain from the GPU.
 
 \section*{Reproducibility and Data Availability}
 Source code (GPL-3.0-or-later), the benchmark scripts and the raw per-file results are available at \url{https://github.com/DaniDevML/LoraPack} (\tool{src/}, \tool{tools/}, \tool{bench/}, \tool{bench/results/}). All data is public: \tool{bench/prepare\_data.py} downloads and
 splits it, \tool{examples/overlap.rs} and \tool{bench/drop\_near\_duplicates.py} apply the contamination filter, \tool{lorapack export-feats} and \tool{tools/gpu\_train.py} train the model, and \tool{bench/run\_all.sh}, \tool{bench/bench\_online.sh} and \tool{bench/make\_tables.py} run the test and
 build the tables. The trained base model is published as a GitHub release (\tool{base-v1}, SHA-256 in \tool{bench/results/base\_sha256.txt}) under the Apache License 2.0 (the source code is GPL-3.0-or-later) and a continuous-integration workflow (\tool{.github/workflows/ci.yml}) runs the unit tests on four platforms and the cross-machine decoding test with that model.
+The trainers and engines of the follow-up experiments are in \tool{tools/gpu\_train\_gru.py}, \tool{src/gru.rs}, \tool{tools/qat\_train.py}, \tool{tools/fast\_gemm.py} and \tool{src/q8.rs}; their results are in \tool{bench/results\_gru/}, \tool{bench/results\_mlp\_output\_only/} and \tool{bench/results\_q8/}, the table is built by \tool{bench/make\_variant\_tables.py}, and the write-ups are \tool{docs/recurrent-base.md} and \tool{docs/int8-gpu.md}. The GPU encoder and decoder and the cross-device check were not kept on the main branch because the GPU gave no speed advantage; they are on the \tool{legacy} branch with instructions (\tool{LEGACY.md}). The models of the follow-up experiments are not published; their SHA-256 values are recorded in the result directories.
 The configuration is given in Appendix~B.
 
 \section*{Use of AI Assistance}
@@ -634,6 +699,7 @@ the project and is responsible for its content; all reported measurements are ta
 \bibitem{cmix} B.~Knoll, ``cmix,'' [Online]. Available: \url{https://github.com/byronknoll/cmix}
 \bibitem{dzip} M.~Goyal, K.~Tatwawadi, S.~Chandak, and I.~Ochoa, ``DZip: improved general-purpose lossless compression based on novel neural network modeling,'' arXiv:1911.03572, 2019.
 \bibitem{rozendaal} T.~van Rozendaal, I.~A.~M. Huijben, and T.~S. Cohen, ``Overfitting for fun and profit: Instance-adaptive data compression,'' in \emph{Proc. ICLR}, 2021. arXiv:2101.08687.
+\bibitem{cho14} K.~Cho \emph{et al.}, ``Learning phrase representations using RNN encoder--decoder for statistical machine translation,'' in \emph{Proc. EMNLP}, 2014. arXiv:1406.1078.
 \bibitem{chung15} J.~Chung, C.~Gulcehre, K.~Cho, and Y.~Bengio, ``Gated feedback recurrent neural networks,'' in \emph{Proc. ICML}, 2015. arXiv:1502.02367.
 \bibitem{mahoney_dc} M.~Mahoney, ``Data compression programs,'' [Online]. Available: \url{https://mattmahoney.net/dc/}
 \bibitem{mahoney_ltcb} M.~Mahoney, ``Large text compression benchmark (enwik8, enwik9),'' [Online]. Available: \url{http://mattmahoney.net/dc/text.html}

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Quantization-aware training of the integer MLP base model (branch exp/int8-gpu), on the GPU via Numba/CUDA.
+"""Quantization-aware training of the integer MLP base model on the GPU via Numba/CUDA.
 
 The network is the MLP of src/model.rs made large (default 2048 hidden units) and trained so that it survives integer inference:
   * all embeddings share one per-tensor int8 scale, every weight matrix has per-output-row int8 scales (symmetric, +-127);
@@ -9,7 +9,7 @@ The network is the MLP of src/model.rs made large (default 2048 hidden units) an
 Training stops after a wall-clock budget (`--time-budget`), with the learning-rate cosine defined on the elapsed fraction of that budget, and checkpoints
 (master weights + Adam state) are written regularly, so a run that is cut short loses at most one checkpoint interval.
 
-`export_q8` writes the integer model (file NCQ1) that src/q8.rs (CPU) and tools/q8_gpu.py (GPU) execute with integer arithmetic only.
+`export_q8` writes the integer model (file NCQ1) that src/q8.rs (CPU) (and tools/q8_gpu.py on the `legacy` branch, for the GPU) execute with integer arithmetic only.
 
     python tools/qat_train.py --train gpu/train --val gpu/val --out ckpt/q8 --h 2048 --time-budget 28800
 """

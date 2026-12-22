@@ -1,4 +1,4 @@
-//! GRU base model (experiment branch `exp/recurrent-base`): the recurrent counterpart of the MLP base in model.rs.
+//! GRU base model: the recurrent counterpart of the MLP base in model.rs.
 //!
 //! Same inputs as the MLP's predictor slots (the 13 adaptive history predictors of pred.rs: the byte each proposes and its
 //! confidence bucket), but instead of the previous 12 bytes the model keeps a hidden state:

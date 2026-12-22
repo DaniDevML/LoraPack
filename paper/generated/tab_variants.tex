@@ -1,0 +1,15 @@
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule
+Suite & Bytes & MLP & MLP & MLP & GRU & GRU & int8 \\
+ & & base & +LoRA & +LoRA out & base & +LoRA out & 12M \\
+\midrule
+enwik8 test (5 MB) & 5\,000\,000 & 1.679 & 1.674 & 1.676 & \textbf{1.501} & 1.496 & 1.607 \\
+C4 web text (20 files) & 745\,573 & 1.895 & 1.895 & 1.895 & 1.828 & 1.828 & \textbf{1.808} \\
+Python (CodeParrot) & 241\,694 & 1.224 & 1.224 & 1.224 & 1.317 & 1.317 & \textbf{1.162} \\
+Canterbury & 2\,810\,784 & \textbf{2.542} & 1.303 & 2.412 & 2.546 & 1.370 & 2.553 \\
+Calgary (without \tool{pic}) & 2\,628\,406 & 2.591 & 2.160 & 2.454 & \textbf{2.574} & 2.171 & 2.614 \\
+Silesia (first 1 MiB) & 12\,582\,912 & \textbf{3.580} & 2.916 & 3.501 & 3.658 & 3.203 & 3.645 \\
+\midrule
+All 83 files & 24\,009\,369 & \textbf{2.878} & 2.337 & 2.806 & 2.879 & 2.459 & 2.898 \\
+\bottomrule
+\end{tabular}

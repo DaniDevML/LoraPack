@@ -1,11 +1,11 @@
 # Experiment: integer-only base model, bit-exact on GPU and CPU
 
-Branch `exp/int8-gpu` (from `dev`; `dev` is untouched). Two parts: (1) an encoder/decoder that runs the network in integer arithmetic
+Two parts: (1) an encoder/decoder that runs the network in integer arithmetic
 only, so that a GPU and a CPU produce and read exactly the same bytes; (2) a much bigger base model, affordable because training runs on the GPU.
 
 ## Design
 
-**Network** (`src/q8.rs`, `tools/q8_gpu.py`): the same kind of model as the MLP base, scaled up: 12 context bytes + 13 predictor bytes + 13
+**Network** (`src/q8.rs`): the same kind of model as the MLP base, scaled up: 12 context bytes + 13 predictor bytes + 13
 confidence buckets (16-d embeddings), two ReLU layers of **3072**, 256-way output + per-predictor logit biases. 12,160,664 parameters,
 **12.2 MB** as int8 (`big_final.q8`, SHA-256 in `bench/results_q8/model_sha256.txt`).
 
@@ -25,7 +25,7 @@ activations clipped to [0, 8] and rounded to 7 bits), straight-through gradients
 The exported integer model reproduces the training simulation almost exactly: on a test model the integer engine measured 2.3881 bpb
 against 2.3880 in the simulation.
 
-**GPU kernels** (own Numba CUDA kernels, no cuBLAS): the predictors, layer-1 gathers, requantisation, logits, probabilities and the range coder.
+**GPU kernels** (own Numba CUDA kernels, no cuBLAS; code and how to use it: `tools/q8_gpu.py` on the `legacy` branch, `LEGACY.md`): the predictors, layer-1 gathers, requantisation, logits, probabilities and the range coder.
 The integer matrix products use an exact trick: int8 values are held in float32 and 16 products are accumulated in registers, flushed into
 int32 every 512 terms so every partial sum stays below 2^24, where float32 is exact. The result is bit-identical to int32 accumulation.
 The GPU codes many independent **blocks** in parallel (one per stream), since a single stream is sequential; the container (format mode 6) stores
@@ -41,7 +41,7 @@ The first 1.5 h shared the GPU with the GRU experiment (3.5k samples/s versus 6.
 ## Results
 
 Bits per byte over each suite's test split (83 files in all three sets; round trip verified for all 84 files), shared model alone, with escape and CRC.
-The int8 numbers are single block and without LoRA adapters (there is no adapter search on this branch).
+The int8 numbers are single block and without LoRA adapters (there is no adapter search for this model).
 
 | suite | bytes | MLP base (dev) | GRU base | **int8 big, 3072** |
 |---|---:|---:|---:|---:|
@@ -75,12 +75,12 @@ The training loss was still decreasing, so more time would help further.
 
 On this machine the GPU (a 2016 mid-range card, no tensor cores or int8 instructions available through Numba) matches one CPU core and is
 well below the 12-thread CPU; the GPU path is limited by the exact float32 matrix product (about 19 MFLOP per byte). It is not faster here, but it is
-**the same bytes**: the point of the branch is that the two devices are interchangeable. Speed is measured on 1 MB of enwik8 on an otherwise idle machine; on binary files the CPU engine is slower
+**the same bytes**: the point of the experiment is that the two devices are interchangeable. Speed is measured on 1 MB of enwik8 on an otherwise idle machine; on binary files the CPU engine is slower
 because its activations are less sparse.
 
 ## Cross-device bit-exactness
 
-`tools/q8_crosscheck.py`, results in `bench/results_q8/crosscheck.tsv`. For each of ten files (text, Python, binary, 3.7 KB to 1 MB, with 1 to 1024 blocks)
+`tools/q8_crosscheck.py` (on the `legacy` branch), results in `bench/results_q8/crosscheck.tsv`. For each of ten files (text, Python, binary, 3.7 KB to 1 MB, with 1 to 1024 blocks)
 the file was encoded on the GPU and on the CPU, and the check is that
 
 1. the GPU-encoded file is byte-identical to the CPU-encoded file;
@@ -93,17 +93,21 @@ and the whole benchmark (84 files, 24 MB) round-trips on the CPU.
 
 ## Limits
 
-* No LoRA adapter search on this branch: adapting an int8 network needs integer adapters, which was out of scope.
+* No LoRA adapter search for the int8 model: adapting an int8 network needs integer adapters, which was out of scope.
 * GPU speed is not better than the CPU for this model on this card; the GPU needs many blocks to be efficient, which costs 8 % at 256 blocks.
 * Larger blocks and a faster int8 matrix product (dp4a or tensor cores through CUDA C rather than Numba) are the obvious next steps for GPU speed.
 
 ## Reproducing
 
 ```
-python tools/qat_train.py --train gpu/train --val gpu/valsub --out q8/big --h 3072 --lr 1.5e-3 --time-budget 33000
+python tools/qat_train.py --train <data>/gpu/train --val <data>/gpu/valsub --out q8/big --h 3072 --lr 1.5e-3 --time-budget 33000
 cargo build --release
 target/release/lorapack compress in out --base q8/big.q8 [--blocks N --threads N]
-python tools/q8_gpu.py compress in out --model q8/big.q8 --blocks 256
-python tools/q8_crosscheck.py --model q8/big.q8 --bin target/release/lorapack --out crosscheck.tsv file:blocks ...
+target/release/lorapack decompress out in2 --base q8/big.q8 [--threads N]
+target/release/lorapack eval <dir> --base q8/big.q8
 python bench/q8_run.py <test-root> out.tsv --model q8/big.q8 --bin target/release/lorapack
+python bench/compare_models.py "MLP=bench/results:lp_base" "int8=out.tsv:q8"
 ```
+
+The GPU encoder/decoder and the cross-device check are kept on the `legacy` branch (`tools/q8_gpu.py`, `tools/q8_crosscheck.py`): they work and are bit-exact,
+but gave no speed advantage on the card used. `LEGACY.md` there explains how to run, change and extend them.

@@ -110,7 +110,21 @@ The accompanying paper discusses all of this in detail: [`paper/paper.pdf`](pape
   Linux aarch64 and a forced portable x86-64 path (`LORAPACK_NO_AVX2=1`), in all three modes.
 - **GPU for training only.** `tools/gpu_train.py` (Numba/CUDA) trains the same model about 5× faster than the CPU
   trainer on a GTX 1060. Coding is deliberately CPU-only: bit-exact decoding needs fixed-order arithmetic, which GPU floating
-  point does not guarantee, and one byte at a time a GPU is slower for a model this small.
+  point does not guarantee, and one byte at a time a GPU is slower for a model this small. (The integer-only base model below does not have the first problem; its GPU coder is on the `legacy` branch.)
+
+## Other base models (experiments)
+
+The base network can be replaced; the `--base` file's header selects the model family for `eval`, `compress` and `decompress`. Same data, splits, predictors, escape and CRC-32 throughout.
+
+| Base | Parameters | enwik8 test | web | Python | all 83 files | Decode (1 core) | Notes |
+|---|---:|---:|---:|---:|---:|---:|---|
+| MLP (the release `base-v1`) | 1.3 M | 1.679 | 1.895 | 1.224 | 2.878 | 76 KB/s | adapters on any layer |
+| GRU (`src/gru.rs`) | 1.3 M | **1.501** | 1.828 | 1.317 | 2.879 | 12 KB/s | adapters on the output layer; 39 of 83 files choose one |
+| int8 MLP (`src/q8.rs`) | 12.2 M | 1.607 | **1.808** | **1.162** | 2.898 | 24 KB/s (149 on 12 threads, 256 blocks) | integer-only, bit-exact CPU/GPU; no adapters |
+
+Bits per byte, base model alone. Details, the adapter question and the training commands: [`docs/recurrent-base.md`](docs/recurrent-base.md), [`docs/int8-gpu.md`](docs/int8-gpu.md); the paper has them in Section V-J.
+The int8 model can be coded on a GPU and read on a CPU (or the reverse) byte for byte, but the GPU was not faster on a GTX 1060, so that code lives on the **`legacy`** branch together with instructions to
+run, change and extend it (`LEGACY.md`). Trained GRU and int8 models are not published; train them with `tools/gpu_train_gru.py` and `tools/qat_train.py`.
 
 ## Quick start
 
@@ -198,6 +212,11 @@ non-bit-reproducible, so a retrained model will differ slightly.
 | `src/codec.rs` | File format, adapter quantization, encode/decode, candidate search |
 | `src/train.rs` | Multi-threaded Adam training, adapter fine-tuning, validation (`evaluate`) |
 | `tools/gpu_train.py` | CUDA (Numba) trainer for the base model; includes a finite-difference gradient check |
+| `src/gru.rs`, `tools/gpu_train_gru.py` | GRU base model: CPU inference with output-layer adapters, and its GPU (BPTT) trainer |
+| `src/q8.rs`, `tools/qat_train.py`, `tools/fast_gemm.py` | Integer-only int8 base model: CPU engine, quantization-aware GPU trainer, fast CUDA matrix products |
+| `bench/q8_run.py`, `compare_models.py`, `make_variant_tables.py` | Benchmark the int8 model; compare result sets; the paper's table of base models |
+| `bench/results_gru/`, `results_mlp_output_only/`, `results_q8/` | Raw per-file results of the base-model experiments |
+| `docs/` | Write-ups of the GRU and int8 experiments |
 | `examples/overlap.rs` | Contamination check: share of each evaluation file's 32-byte windows found in the training data |
 | `bench/prepare_data.py` | Downloads the public datasets and builds the train / validation / test splits |
 | `bench/drop_near_duplicates.py` | Removes evaluation files that are near-duplicates of training data |

@@ -1,0 +1,8 @@
+gru_best_used: 39
+gru_best_saved: 1263093
+mlp_out_used: 28
+mlp_out_saved: 218168
+mlp_best_used: 36
+mlp_best_saved: 1625844
+enwik8_bytes: {'mlp_base': 1049464, 'mlp_best': 1046108, 'mlp_out': 1047715, 'gru_base': 938021, 'gru_best': 935122, 'q8': 1004183}
+files: 83

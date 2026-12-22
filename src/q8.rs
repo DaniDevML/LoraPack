@@ -1,6 +1,6 @@
-//! Integer-only base model (experiment branch `exp/int8-gpu`): int8 weights, int32 accumulation, integer requantisation, integer
+//! Integer-only base model: int8 weights, int32 accumulation, integer requantisation, integer
 //! probability tables. Every operation is an integer operation, so the result is identical on every CPU and, with the matching
-//! kernels in tools/q8_gpu.py, on every GPU. There is no floating point anywhere between the tokens and the range coder.
+//! kernels (tools/q8_gpu.py on the `legacy` branch), on every GPU. There is no floating point anywhere between the tokens and the range coder.
 //!
 //! Network (as src/model.rs, trained by tools/qat_train.py):
 //!   z1 = b1 + sum over the 38 input slots of T[slot][token]          (T = W1_slot * E[token], int32, built at load)
