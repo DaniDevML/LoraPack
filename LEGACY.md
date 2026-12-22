@@ -71,14 +71,14 @@ non-AVX2 path). It exits non-zero on any mismatch. Results of the run in the rep
 | CPU, 12 threads, 256 blocks | 149 KB/s | 149 KB/s |
 
 Why it is not faster: the work per byte is about 19 MFLOP; the exact float32 product reaches only a fraction of the card's 4.4 TFLOP/s, the card has
-no usable int8 path from Numba, and the CPU engine skips zero activations (about a third of the hidden units are zero) while the GPU computes them.
+no usable int8 path from Numba, and the CPU engine skips zero activations (roughly 60 % of the hidden activations are zero, e.g. 766 of 2048 non-zero in one measured step of a small model) while the GPU computes them.
 Throughput stops growing between 256 and 1024 blocks, so it is compute bound, not launch bound (it was launch bound until the per-step host copies were removed: 59 s -> 13 s on a 16 KB test).
 
 ### Ideas, in the order I would try them
 
 1. **int8 tensor-core / `dp4a` products** written in CUDA C (via `cupy.RawKernel`, NVRTC or a small `.cu`): 4x the throughput of float32 FMAs on cards that have it, and still exact (int32 accumulation).
    Numba does not expose `dp4a`; this is the biggest lever.
-2. Sparse activations: gather the non-zero columns of H1/H2 (a third to a half of the entries are zero) before the product.
+2. Sparse activations: gather the non-zero columns of H1/H2 (most entries are zero) before the product.
 3. Capture one time step as a CUDA graph (or write one persistent kernel) to remove the ~10 launches per step; it matters when S is small.
 4. Share the layer-1 tables and weights between devices of a multi-GPU box; code different files on different devices.
 5. Predictors on the GPU are one thread per stream and serial; for long blocks they become the critical path once the products get fast.
@@ -89,7 +89,7 @@ Throughput stops growing between 256 and 1024 blocks, so it is compute bound, no
 * Sizes: `--h` and `--k` of `tools/qat_train.py`; the Rust and Python engines read the sizes from the NCQ1 header, nothing is hard-coded except the constants above.
 * If you change a constant (`SHIFT`, `FRAC`, `EXPN`, the probability total), change it in `src/q8.rs`, `tools/qat_train.py` (`export_q8`) and `tools/q8_gpu.py`, rebuild, and run the cross-check. `cargo test --release q8` checks the CPU engine against itself (round trips, valid frequencies).
 * If you change the predictors (`src/pred.rs`), the GPU port (`predict_one`, `update_one`) must change identically; `export-feats` output vs the GPU features is the quickest check (it was compared row by row once and matched exactly).
-* The only floating point in the CPU path is none at all; keep it that way, otherwise bit-exactness across CPUs is lost.
+* There is no floating point anywhere on the coding path of the CPU engine; keep it that way, otherwise bit-exactness across CPUs and GPUs is lost.
 
 ## 3. Reproducing everything from scratch
 
@@ -112,9 +112,9 @@ target/release/lorapack export-feats <data>/val   --out <data>/gpu/val
 
 ## 4. Other things learned on the way (negative or neutral results)
 
-* The simple tiled GEMMs of `tools/gpu_train.py` are 2-6x slower than the register-blocked ones of `tools/fast_gemm.py` (383 vs 68 GFLOP/s for the layer-2 backward product on a GTX 1060).
+* The simple tiled GEMMs of `tools/gpu_train.py` are 2-6x slower than the register-blocked ones of `tools/fast_gemm.py` (383 vs 68 GFLOP/s for the A.B^T product on a GTX 1060).
   `gpu_train.py` and `gpu_train_gru.py` still use the simple kernels; switching them is a drop-in change (results identical in the tests) and would speed up training of the MLP and GRU.
 * Builtin two-argument `min`/`max` fail to compile inside Numba CUDA kernels here ("Signature mismatch"); use conditional expressions.
-* A pure-integer escape (fixed-share mixture with an order-0 model) is needed on binary data: without it the int8 model coded Canterbury at 5.49 bpb instead of 2.57.
+* A pure-integer escape (fixed-share mixture with an order-0 model) is needed on binary data: without it a mid-training int8 checkpoint coded Canterbury at 5.49 bpb instead of 2.57.
 * Training the int8 model on a GPU that is shared with another job halves the throughput but, with a wall-clock budget, does not change when it ends; it only reduces the number of steps.
 * Independent blocks are the price of GPU parallelism: see the block table above.
