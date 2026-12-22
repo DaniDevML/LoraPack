@@ -1,0 +1,8 @@
+== GPU blocks=256
+compress: 1000000 -> 222850 bytes in 39.49s (24.7 KB/s)
+decompress: 222850 -> 1000000 bytes in 39.68s (24.6 KB/s)
+gpu roundtrip ok
+== GPU blocks=1024
+compress: 1000000 -> 238832 bytes in 37.30s (26.2 KB/s)
+decompress: 238832 -> 1000000 bytes in 37.46s (26.1 KB/s)
+gpu roundtrip ok

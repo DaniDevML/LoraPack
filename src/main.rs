@@ -1,5 +1,6 @@
 use lorapack::codec::*;
 use lorapack::gru::*;
+use lorapack::q8::*;
 use lorapack::model::*;
 use lorapack::train::*;
 use std::collections::HashMap;
@@ -13,7 +14,12 @@ const USAGE: &str = "usage:
   lorapack compress   <in> <out> --base base.ncb [--ranks 0,2,4 --masks 7 --qbits 4,6,8 --epochs 30 --batch 128 --lr 0.005 --l1 0 --seed 0 --online rank:mask:lr:every,...]
       --online adds candidates whose adapter is learned while coding (not transmitted), e.g. --online 1:7:0.003:4
       ranks: LoRA ranks to try (0 = base model only); masks: bitmask of adapted layers (1=W1, 2=W2, 4=Wo)
-  lorapack decompress <in> <out> --base base.ncb";
+  lorapack decompress <in> <out> --base base.ncb
+  the --base file selects the model family (detected from its header):
+      MLP (NCB1, default)  the shared base of the paper, all of the above
+      GRU (NCG1)           recurrent base; compress searches output-layer adapters only (--ranks 0,1,2 --qbits 4,5,6 --epochs 15 --seed)
+      int8 (NCQ1)          integer-only base, no adapters; compress --blocks N --threads N (independent blocks coded in parallel)
+  see docs/recurrent-base.md, docs/int8-gpu.md";
 
 fn parse(args: &[String]) -> (Vec<String>, HashMap<String, String>) {
     let (mut pos, mut opt) = (vec![], HashMap::new());
@@ -109,6 +115,14 @@ fn report_gru(base: &GruBase, files: Vec<(String, Vec<u8>)>, per_file: bool) -> 
     let sizes: Vec<usize> = files.iter().map(|(_, b)| b.len()).collect();
     let data: Vec<&[u8]> = files.iter().map(|(_, b)| b.as_slice()).collect();
     let bits = evaluate_gru(base, &data);
+    summarize(&names, &sizes, &bits, per_file)
+}
+
+fn report_q8(base: &Q8, files: Vec<(String, Vec<u8>)>, per_file: bool) -> f64 {
+    let names: Vec<String> = files.iter().map(|(p, _)| p.clone()).collect();
+    let sizes: Vec<usize> = files.iter().map(|(_, b)| b.len()).collect();
+    let data: Vec<&[u8]> = files.iter().map(|(_, b)| b.as_slice()).collect();
+    let bits = evaluate_q8(base, &data);
     summarize(&names, &sizes, &bits, per_file)
 }
 
@@ -217,7 +231,13 @@ fn run() -> Result<(), String> {
             for p in &pos[1..] {
                 read_tree(Path::new(p), &mut files);
             }
-            let bpb = if is_gru_file(bpath) { report_gru(&GruBase::load(bpath)?, files, true) } else { report(&Base::load(bpath)?, files, true) };
+            let bpb = if is_gru_file(bpath) {
+                report_gru(&GruBase::load(bpath)?, files, true)
+            } else if is_q8_file(bpath) {
+                report_q8(&Q8::load(bpath)?, files, true)
+            } else {
+                report(&Base::load(bpath)?, files, true)
+            };
             eprintln!("  all          {bpb:.4} bits/byte");
         }
         "compress" | "decompress" => {
@@ -247,6 +267,22 @@ fn run() -> Result<(), String> {
                     let d = decompress_gru(&gb, &input)?;
                     let s = t0.elapsed().as_secs_f32();
                     eprintln!("{} -> {} bytes in {:.2}s ({:.0} KB/s)", input.len(), d.len(), s, d.len() as f32 / 1024.0 / s.max(1e-6));
+                    d
+                };
+                std::fs::write(&pos[2], out).map_err(|e| e.to_string())?;
+                return Ok(());
+            }
+            if is_q8_file(bpath) {
+                let qm = Q8::load(bpath)?;
+                let threads: usize = get(&o, "threads", 1);
+                let out = if cmd == "compress" {
+                    let c = compress_q8(&qm, &input, get(&o, "blocks", 1), threads);
+                    eprintln!("{} -> {} bytes ({:.3} bits/byte, ratio {:.2}x) in {:.1}s ({:.1} KB/s)", input.len(), c.len(), c.len() as f64 * 8.0 / input.len().max(1) as f64, input.len() as f64 / c.len() as f64, t0.elapsed().as_secs_f32(), input.len() as f32 / 1024.0 / t0.elapsed().as_secs_f32().max(1e-6));
+                    c
+                } else {
+                    let d = decompress_q8(&qm, &input, threads)?;
+                    let sec = t0.elapsed().as_secs_f32();
+                    eprintln!("{} -> {} bytes in {:.2}s ({:.1} KB/s)", input.len(), d.len(), sec, d.len() as f32 / 1024.0 / sec.max(1e-6));
                     d
                 };
                 std::fs::write(&pos[2], out).map_err(|e| e.to_string())?;
