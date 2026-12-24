@@ -1,0 +1,8 @@
+suite	file	raw	lp_best	ok	t_compress
+silesia1m	mozilla.1m	1048576	663835	ok	196.7
+silesia1m	mr.1m	1048576	284854	ok	842.4
+silesia1m	ooffice.1m	1048576	637181	ok	184.9
+silesia1m	osdb.1m	1048576	347478	ok	279.0
+silesia1m	reymont.1m	1048576	209844	ok	1209.2
+silesia1m	sao.1m	1048576	848825	ok	192.1
+silesia1m	x-ray.1m	1048576	629752	ok	824.4

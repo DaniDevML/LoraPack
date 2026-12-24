@@ -64,18 +64,18 @@ The training loss was still decreasing, so more time would help further.
 
 | | encode | decode |
 |---|---:|---:|
-| MLP base (dev), 1 core | 79 KB/s | 76 KB/s |
-| GRU base, 1 core | 12 KB/s | 12 KB/s |
-| int8 big, CPU, 1 core, 1 block (AVX2) | 24.6 KB/s | 24.0 KB/s |
-| int8 big, CPU, 1 core, portable code path | | 19.6 KB/s |
-| int8 big, CPU, 6 threads, 256 blocks | 113 KB/s | 116 KB/s |
-| int8 big, CPU, 12 threads, 256 blocks | 149 KB/s | 149 KB/s |
+| MLP base (dev), 1 core | 74.5 KB/s | 72.5 KB/s |
+| GRU base, 1 core | 11.4 KB/s | 11.5 KB/s |
+| int8 big, CPU, 1 core, 1 block (AVX2) | 23.5 KB/s | 23.7 KB/s |
+| int8 big, CPU, 1 core, portable code path | | 18.6 KB/s |
+| int8 big, CPU, 6 threads, 256 blocks | 101.3 KB/s | 102.1 KB/s |
+| int8 big, CPU, 12 threads, 256 blocks | 139.6 KB/s | 135.4 KB/s |
 | int8 big, **GPU** (GTX 1060), 256 blocks, 1 MB | **24.7 KB/s** | **24.6 KB/s** |
 | int8 big, GPU, 1024 blocks | 26.2 KB/s | 26.1 KB/s |
 
 On this machine the GPU (a 2016 mid-range card, no tensor cores or int8 instructions available through Numba) matches one CPU core and is
 well below the 12-thread CPU; the GPU path is limited by the exact float32 matrix product (about 19 MFLOP per byte). It is not faster here, but it is
-**the same bytes**: the point of the experiment is that the two devices are interchangeable. Speed is measured on 1 MB of enwik8 on an otherwise idle machine; on binary files the CPU engine is slower
+**the same bytes**: the point of the experiment is that the two devices are interchangeable. Speed is measured on 1 MB of enwik8: CPU rows are medians of three runs while a GPU training job used about one CPU thread (`bench/results_speed/cpu.log`), GPU rows one run on an otherwise idle card; on binary files the CPU engine is slower
 because its activations are less sparse.
 
 ## Cross-device bit-exactness

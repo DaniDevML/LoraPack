@@ -13,7 +13,7 @@ Splits (no file or byte range appears in more than one of train / val / test):
            -> used for every design decision (hyper-parameters, adapter-search settings)
   test/    enwik8[95 MB, 100 MB) as five 1 MB files;  20 other C4-en validation "files";
            25 other CodeParrot-clean valid files;  Canterbury;  Calgary;  Silesia (first 1 MiB of each file)
-           -> evaluated once, after everything else was frozen
+           -> evaluated after everything else was frozen (the paper records how often)
 
 Requires only the Python standard library and `curl`.
 """

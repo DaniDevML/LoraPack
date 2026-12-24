@@ -1,0 +1,14 @@
+suite	file	raw	base_only	online_1	ok
+calgary	obj1	21504	14411	14092	ok
+calgary	progc	39611	10747	10123	ok
+calgary	progp	49379	10404	9246	ok
+calgary	paper1	53161	13568	13050	ok
+calgary	progl	71646	14757	12574	ok
+calgary	paper2	82199	19576	18986	ok
+calgary	trans	93695	28173	18392	ok
+calgary	geo	102400	72288	68697	ok
+calgary	bib	111261	24951	22459	ok
+calgary	obj2	246814	184413	110678	ok
+calgary	news	377109	98435	94324	ok
+calgary	book2	610856	141072	134259	ok
+calgary	book1	768771	218399	207760	ok

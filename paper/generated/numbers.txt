@@ -1,3 +1,9 @@
+base_vs_best_calgary	+19.5
+base_vs_best_canterbury	+82.0
+base_vs_best_enwik8	-18.6
+base_vs_best_python	-21.9
+base_vs_best_silesia1m	+43.8
+base_vs_best_web	-22.2
 best_name_calgary	PPMd
 best_name_canterbury	brotli
 best_name_enwik8	PPMd
@@ -10,7 +16,79 @@ bpb_lp_enwik8	1.674
 bpb_lp_python	1.224
 bpb_lp_silesia1m	2.916
 bpb_lp_web	1.895
+breakeven_all_each	never
+breakeven_all_one	never
+breakeven_binary_each	never
+breakeven_binary_one	never
+breakeven_calgary_each	never
+breakeven_calgary_one	2,361
+breakeven_canterbury_each	never
+breakeven_canterbury_one	450
+breakeven_enwik8_each	109
+breakeven_enwik8_one	109
+breakeven_python_each	123
+breakeven_python_one	123
+breakeven_silesia1m_each	never
+breakeven_silesia1m_one	never
+breakeven_text_each	497
+breakeven_text_one	448
+breakeven_web_each	78
+breakeven_web_one	78
 failures	0
+fair_all_ci	-3.7 +16.5
+fair_all_each	+7.1
+fair_all_geo	-10.6
+fair_all_loo	+3.7 +8.2
+fair_all_one	+2.8
+fair_all_wins	66/83
+fair_binary_ci	+15.8 +36.4
+fair_binary_each	+27.3
+fair_binary_geo	+32.9
+fair_binary_loo	+24.4 +33.2
+fair_binary_one	+20.4
+fair_binary_wins	0/13
+fair_calgary_ci	-7.3 +19.5
+fair_calgary_each	+2.6
+fair_calgary_geo	+3.8
+fair_calgary_loo	-2.3 +5.7
+fair_calgary_one	-0.9
+fair_calgary_wins	7/14
+fair_canterbury_ci	-8.5 +33.9
+fair_canterbury_each	+6.0
+fair_canterbury_geo	+5.5
+fair_canterbury_loo	-1.0 +12.5
+fair_canterbury_one	-6.7
+fair_canterbury_wins	8/11
+fair_enwik8_ci	-19.1 -18.6
+fair_enwik8_each	-18.8
+fair_enwik8_geo	-18.8
+fair_enwik8_loo	-19.0 -18.8
+fair_enwik8_one	-18.8
+fair_enwik8_wins	5/5
+fair_python_ci	-23.4 -20.5
+fair_python_each	-21.9
+fair_python_geo	-21.9
+fair_python_loo	-22.4 -21.4
+fair_python_one	-21.9
+fair_python_wins	22/22
+fair_silesia1m_ci	+7.1 +29.3
+fair_silesia1m_each	+19.3
+fair_silesia1m_geo	+12.6
+fair_silesia1m_loo	+15.4 +22.4
+fair_silesia1m_one	+17.1
+fair_silesia1m_wins	4/12
+fair_text_ci	-8.2 -2.6
+fair_text_each	-5.1
+fair_text_geo	-6.4
+fair_text_loo	-5.9 -4.4
+fair_text_one	-5.6
+fair_text_wins	19/23
+fair_web_ci	-22.6 -21.7
+fair_web_each	-22.2
+fair_web_geo	-22.2
+fair_web_loo	-22.3 -22.1
+fair_web_one	-22.2
+fair_web_wins	20/20
 files	84
 gain_calgary	17.09
 gain_canterbury	48.75
@@ -18,6 +96,7 @@ gain_enwik8	0.32
 gain_python	0.00
 gain_silesia1m	18.56
 gain_web	0.00
+online_binary_either_vs_trans	-3.73
 online_binary_fixed_gain	27.2
 online_binary_fixed_vs_trans	-1.8
 online_binary_grid_gain	27.8
@@ -27,6 +106,10 @@ online_binary_trans_gain	25.9
 online_binary_used	13
 online_failures	0
 online_files	36
+online_gain_calgary	13.89
+online_gain_canterbury	46.95
+online_gain_silesia1m	20.67
+online_text_like_either_vs_trans	-0.65
 online_text_like_fixed_gain	11.4
 online_text_like_fixed_vs_trans	-0.2
 online_text_like_grid_gain	11.5
@@ -35,13 +118,59 @@ online_text_like_n	23
 online_text_like_trans_gain	11.3
 online_text_like_used	23
 online_total_n	36
-seed_maxfile_enwik8	0.07
-seed_maxfile_text-like	6.36
-seed_n_enwik8	5
-seed_n_text-like	23
-seed_spread_enwik8	0.03
-seed_spread_text-like	0.40
+pooled_brotli	7166162
+pooled_bzip2	7180840
+pooled_gzip	8840930
+pooled_lp_base	8638833
+pooled_lp_best	7012989
+pooled_ppmd	6821657
+pooled_raw	24009369
+pooled_vs_brotli	-2.1
+pooled_vs_bzip2	-2.3
+pooled_vs_gzip	-20.7
+pooled_vs_ppmd	+2.8
+pooled_vs_xz	-3.2
+pooled_vs_zstd	-8.2
+pooled_vs_zstd_dict_large	-4.9
+pooled_vs_zstd_dict_small	-8.5
+pooled_xz	7242180
+pooled_zstd	7638787
+pooled_zstd_dict_large	7370681
+pooled_zstd_dict_small	7666142
+seed_maxfile_binary_online	3.33
+seed_maxfile_binary_transmitted	54.00
+seed_maxfile_enwik8_transmitted	0.07
+seed_maxfile_text-like_online	1.93
+seed_maxfile_text-like_transmitted	6.36
+seed_mean_binary_online	3953334
+seed_mean_binary_transmitted	3977212
+seed_mean_enwik8_transmitted	1046185
+seed_mean_text-like_online	1728656
+seed_mean_text-like_transmitted	1726858
+seed_n_binary_online	13
+seed_n_binary_transmitted	13
+seed_n_enwik8_transmitted	5
+seed_n_text-like_online	23
+seed_n_text-like_transmitted	23
+seed_spread_binary_online	0.28
+seed_spread_binary_transmitted	2.75
+seed_spread_enwik8_transmitted	0.03
+seed_spread_text-like_online	0.04
+seed_spread_text-like_transmitted	0.40
 seeds	3
+seeds_online_vs_trans_binary	-0.60
+seeds_online_vs_trans_binary_range	-1.82 +1.21
+seeds_online_vs_trans_text-like	+0.10
+seeds_online_vs_trans_text-like_range	-0.17 +0.27
+size_all_with_model	12285165
+size_binary_with_model	9294362
+size_calgary_with_model	6039030
+size_canterbury_with_model	5729938
+size_enwik8_with_model	6318284
+size_python_with_model	5309161
+size_silesia1m_with_model	9858149
+size_text_with_model	7003295
+size_web_with_model	5448767
 split_binary_adapter_gain	25.9
 split_binary_base_unc_vs_raw	-41.6
 split_binary_base_vs_raw	-41.6

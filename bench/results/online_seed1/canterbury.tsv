@@ -1,0 +1,12 @@
+suite	file	raw	base_only	online_1	ok
+canterbury	xargs.1	4227	1221	1206	ok
+canterbury	grammar.lsp	3721	1039	993	ok
+canterbury	fields.c	11150	2515	2393	ok
+canterbury	cp.html	24603	6599	6161	ok
+canterbury	sum	38240	16447	16010	ok
+canterbury	asyoulik.txt	125179	36185	33995	ok
+canterbury	alice29.txt	152089	41857	37813	ok
+canterbury	plrabn12.txt	481861	157661	132814	ok
+canterbury	lcet10.txt	426754	95808	87695	ok
+canterbury	ptt5	513216	73756	58720	ok
+canterbury	kennedy.xls	1029744	460133	96114	ok

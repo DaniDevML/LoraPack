@@ -1,0 +1,4 @@
+suite	file	raw	lp_best	ok	t_compress
+calgary	obj1	21504	13566	ok	19.9
+calgary	geo	102400	55603	ok	289.5
+calgary	obj2	246814	98280	ok	145.4

@@ -40,6 +40,11 @@ trained on the *same* training data, "zstd+D"), PPMd is 7-Zip 26.04 `-m0=PPMd -m
 | Calgary corpus, 14 files *(never seen)* | 3,141,622 | 843,940 | 822,542 | 773,869 | 840,685 | 924,950 | **766,854** | −0.9% (PPMd) |
 | Silesia corpus, first 1 MiB of each file *(never seen)* | 12,582,912 | 4,147,532 | 4,199,624 | 3,916,915 | 4,410,085 | 5,631,378 | 4,585,973 | **+17.1%** (PPMd) |
 
+**The last column is generous to Lorapack on the corpora.** It compares with one baseline per suite, while Lorapack keeps the best of up to 14
+candidates per file. Against the best of the eight baselines *for each file* (plus one byte to name it), Lorapack is 6.0% **larger** on Canterbury,
+2.6% larger on Calgary and 19.3% larger on Silesia; on enwik8, web and Python nothing changes. Over all 83 test files it is 2.8% larger than PPMd,
+even without counting the model. Charging the 5.27 MB model, it takes about 80–120 MB of data like the training data to repay it.
+
 The benchmark corpora hide a split by data type. The model was trained on text and code only. The split was made *after* seeing the first results,
 so read it as a description, not a tested hypothesis (`pic` is identical to `ptt5` and counted once):
 
@@ -60,9 +65,13 @@ Full per-file numbers, including every baseline, are in [`bench/results/`](bench
   files: their size (about 250–6,000 bytes) is more than they save on a few KB of data.
 - **Out of distribution they matter.** On the 23 text-like benchmark files adapters were chosen for 19 and saved 0.3–41% per file (mean 10%).
   On binary data they cut the base model's output by 26% (the base model alone is poor there), which is still 20% above the best baseline.
-- **Adapters learned while coding match transmitted ones.** Letting encoder and decoder both train the adapter online (nothing transmitted) gives
-  a total 0.2% smaller than transmitted adapters on the 23 text-like files and 1.8% smaller on the 13 binary files (fixed setting; the test-selected best of four is 0.1-0.8 points lower still). It is better on small files, where transmitted adapters never pay, and costs decode time.
-- **The adapter search is stable.** Three seeds on the enwik8 and text-like corpus files differ by at most 0.40% on the text-like corpus files (but one file, `nci`, varies by 6%) and 0.03% on enwik8 in total.
+- **Adapters learned while coding match transmitted ones.** Letting encoder and decoder both train the adapter online (only 7 bytes of settings
+  transmitted) gives a total 0.2% smaller than transmitted adapters on the 23 text-like files and 1.8% smaller on the 13 binary files. That is no
+  evidence that either is better: without `x-ray` and `sao`, transmitted adapters are 3.0% smaller on binary files. It is better on small files,
+  where transmitted adapters never pay, and costs decode time.
+- **Seeds.** Over three seeds the totals are stable on text (the search varies by 0.40% on the text-like corpus files and 0.03% on enwik8, online
+  adaptation by 0.04%), less so for the search on binary files (2.75% in total; `kennedy.xls` takes 80,547 to 133,800 bytes). Averaged over the
+  seeds, online adaptation is 0.10% larger than transmitted adapters on text and 0.60% smaller on binary files: the two are level.
 - **The adaptive predictors do most of the work.** On the validation split, hiding them from the network raises the loss by 28%.
   Training on 10% of the data costs only 0.7% for the 384-unit model; width and training length matter more.
 - **The escape.** Mixing the network with an adaptive order-0 model (fixed-share Bayesian weights) keeps the worst case near the order-0 entropy;
@@ -74,7 +83,7 @@ Full per-file numbers, including every baseline, are in [`bench/results/`](bench
   The zstd dictionary (2.17 MB, trained on the same data) is the closest comparison and is still smaller than the model.
 - **Not state of the art.** PAQ-family compressors and cmix were not run here (published figures above are much smaller).
 - **Text and code only.** The model loses to every baseline on binary data.
-- **One training run.** One base model; the adapter search was repeated with three seeds on a subset.
+- **One training run.** One base model. Both adaptation modes were repeated with three seeds; the training was not.
 - **The test set was coded twice.** The first run (commit `c91c229`) led to the escape, a CRC-32, stronger baselines (zstd -22, PPMd), the
   capped "base only" column and the online mode. Several choices were therefore made after seeing test results; the paper lists them
   ("Choices made after seeing test results"), including that the online mode's per-file best-of-four is selected on the test files.
@@ -83,7 +92,7 @@ Full per-file numbers, including every baseline, are in [`bench/results/`](bench
   corpora overlap by under 0.2%. See `bench/results/overlap_*.tsv`.
 - **Silesia is truncated** to the first 1 MiB of each file (neural decoding of 211 MB is impractical), and the Canterbury and Calgary archives
   came from the Internet Archive's copy because the corpus site was down (member sizes verified).
-- **Speed.** Decoding is about 77-81 KB/s on one core of an Intel i7-8700 (slower on binary data and in online mode). Compression with the
+- **Speed.** Decoding is about 72 KB/s on one core of an Intel i7-8700 (slower on binary data and in online mode). Compression with the
   adapter search takes minutes per MB.
 - **Cross-machine decoding.** CI encodes samples on x86-64 Linux and decodes them on Windows, macOS (arm64), Linux aarch64 and a forced portable
   x86-64 path, in all three modes. This is evidence for a few small files, not a proof for every file.
@@ -118,9 +127,9 @@ The base network can be replaced; the `--base` file's header selects the model f
 
 | Base | Parameters | enwik8 test | web | Python | all 83 files | Decode (1 core) | Notes |
 |---|---:|---:|---:|---:|---:|---:|---|
-| MLP (the release `base-v1`) | 1.3 M | 1.679 | 1.895 | 1.224 | 2.878 | 76 KB/s | adapters on any layer |
-| GRU (`src/gru.rs`) | 1.3 M | **1.501** | 1.828 | 1.317 | 2.879 | 12 KB/s | adapters on the output layer; 39 of 83 files choose one |
-| int8 MLP (`src/q8.rs`) | 12.2 M | 1.607 | **1.808** | **1.162** | 2.898 | 24 KB/s (149 on 12 threads, 256 blocks) | integer-only, bit-exact CPU/GPU; no adapters |
+| MLP (the release `base-v1`) | 1.3 M | 1.679 | 1.895 | 1.224 | 2.878 | 72 KB/s | adapters on any layer |
+| GRU (`src/gru.rs`) | 1.3 M | **1.501** | 1.828 | 1.317 | 2.879 | 11.5 KB/s | adapters on the output layer; 39 of 83 files choose one |
+| int8 MLP (`src/q8.rs`) | 12.2 M | 1.607 | **1.808** | **1.162** | 2.898 | 23.7 KB/s (135 on 12 threads, 256 blocks) | integer-only, bit-exact CPU/GPU; no adapters |
 
 Bits per byte, base model alone. Details, the adapter question and the training commands: [`docs/recurrent-base.md`](docs/recurrent-base.md), [`docs/int8-gpu.md`](docs/int8-gpu.md); the paper has them in Section V-J.
 The int8 model can be coded on a GPU and read on a CPU (or the reverse) byte for byte, but the GPU was not faster on a GTX 1060, so that code lives on the **`legacy`** branch together with instructions to

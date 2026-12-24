@@ -212,9 +212,18 @@ struct Online {
     b2t: f32,
 }
 
+/// The seed of the initial online adapter. Fixed by the format, except in builds for the seed study.
+fn online_seed() -> u64 {
+    #[cfg(feature = "seed-study")]
+    if let Ok(s) = std::env::var("LORAPACK_ONLINE_SEED") {
+        return ONLINE_SEED + 1000 * s.parse::<u64>().expect("LORAPACK_ONLINE_SEED must be a number");
+    }
+    ONLINE_SEED
+}
+
 impl Online {
     fn new(base: &Base, cfg: OnlineCfg) -> Online {
-        let lora = Lora::random(base.cfg, cfg.rank, cfg.mask, ONLINE_SEED);
+        let lora = Lora::random(base.cfg, cfg.rank, cfg.mask, online_seed());
         let n = lora.p.len();
         Online { lora, cfg, g: vec![0.0; n], m: vec![0.0; n], v: vec![0.0; n], pend: 0, b1t: 1.0, b2t: 1.0 }
     }

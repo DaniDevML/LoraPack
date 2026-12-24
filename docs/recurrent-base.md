@@ -16,7 +16,7 @@ the coder, the escape, CRC-32, the adapter search) and compares the two.
 
 Training (`tools/gpu_train_gru.py`, Numba CUDA, own kernels): truncated back-propagation through time, 128 parallel streams of 64
 bytes per step with the hidden state carried across windows, Adam with cosine schedule (3e-3), gradient clipping 1.0.
-14,000 steps = 114.7 M bytes (about 1.6 epochs of the training split), 6,915 s on the GPU while it was shared with another
+14,000 steps = 114.7 M bytes (about half of the training split's 220 M bytes), 6,915 s on the GPU while it was shared with another
 training job. Same training, validation and test files as the MLP.
 
 Decoding stays deterministic on the CPU: fixed-order f32 kernels (the same approach as the MLP), the input projections are

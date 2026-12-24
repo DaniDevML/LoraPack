@@ -1,0 +1,4 @@
+suite	file	raw	lp_best	ok	t_compress
+canterbury	sum	38240	14869	ok	36.5
+canterbury	ptt5	513216	57590	ok	359.7
+canterbury	kennedy.xls	1029744	80547	ok	1263.6

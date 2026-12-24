@@ -1,0 +1,13 @@
+suite	file	raw	base_only	online_1	ok
+silesia1m	mozilla.1m	1048576	736737	668297	ok
+silesia1m	dickens.1m	1048576	277952	242329	ok
+silesia1m	ooffice.1m	1048576	841781	636448	ok
+silesia1m	osdb.1m	1048576	510675	363784	ok
+silesia1m	mr.1m	1048576	421543	284448	ok
+silesia1m	samba.1m	1048576	301026	278211	ok
+silesia1m	nci.1m	1048576	73240	57226	ok
+silesia1m	sao.1m	1048576	979955	840148	ok
+silesia1m	reymont.1m	1048576	295536	215198	ok
+silesia1m	webster.1m	1048576	253721	202738	ok
+silesia1m	xml.1m	1048576	121689	104323	ok
+silesia1m	x-ray.1m	1048576	817523	578514	ok
