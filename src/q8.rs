@@ -25,7 +25,6 @@ pub struct Q8 {
     pub k: usize,
     pub d: usize,
     pub h: usize,
-    expn: usize,
     pub emb: Vec<i8>,
     pub pemb: Vec<i8>,
     pub bemb: Vec<i8>,
@@ -92,6 +91,58 @@ pub fn requant(z: i32, m: i32) -> i32 {
     ((z as i64 * m as i64 + (1i64 << 29)) >> 30) as i32
 }
 
+/// A network computed with integers only: the block coder below works with any of them.
+pub trait IntModel: Sync {
+    /// Buffers and, for a recurrent network, the state; a fresh one starts every block.
+    type State;
+    fn state(&self) -> Self::State;
+    /// Number of context bytes passed to `logits`.
+    fn context_len(&self) -> usize;
+    /// Logits (units of 2^-5 nat) of the next byte; `tok` = the context bytes (most recent first, PAD before the start),
+    /// `feats` = predictor outputs.
+    fn logits<'a>(&self, s: &'a mut Self::State, tok: &[u16], feats: &[u16]) -> &'a [i32];
+    /// exp(-d / 32) * 2^24 for d = 0, 1, ...
+    fn exp_table(&self) -> &[u32];
+    fn fingerprint(&self) -> u32;
+}
+
+impl IntModel for Q8 {
+    type State = Q8Scratch;
+    fn state(&self) -> Q8Scratch {
+        Q8Scratch::new(self.h)
+    }
+    fn context_len(&self) -> usize {
+        self.k
+    }
+    fn logits<'a>(&self, s: &'a mut Q8Scratch, tok: &[u16], feats: &[u16]) -> &'a [i32] {
+        self.forward(s, tok, feats);
+        &s.lg
+    }
+    fn exp_table(&self) -> &[u32] {
+        &self.exp
+    }
+    fn fingerprint(&self) -> u32 {
+        self.fp
+    }
+}
+
+/// Integer cumulative frequencies from logits; returns the total.
+pub fn cum_freqs(exp: &[u32], lg: &[i32], cum: &mut [u32; 257]) -> u32 {
+    let mx = *lg.iter().max().unwrap();
+    let mut sum = 0u64;
+    let mut w = [0u32; 256];
+    for c in 0..256 {
+        let d = (mx - lg[c]) as usize;
+        w[c] = if d < exp.len() { exp[d] } else { 0 };
+        sum += w[c] as u64;
+    }
+    cum[0] = 0;
+    for c in 0..256 {
+        cum[c + 1] = cum[c] + 1 + (w[c] as u64 * (TOT as u64 - 256) / sum) as u32;
+    }
+    cum[256]
+}
+
 impl Q8 {
     pub fn slots(&self) -> usize {
         self.k + 2 * NP
@@ -155,10 +206,6 @@ impl Q8 {
         self
     }
 
-    pub fn fingerprint(&self) -> u32 {
-        self.fp
-    }
-
     pub fn load(path: &str) -> Result<Q8, String> {
         let b = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
         if b.len() < 44 || &b[..4] != MAGIC {
@@ -195,7 +242,7 @@ impl Q8 {
         if pos != b.len() {
             return Err("model size mismatch".into());
         }
-        Ok(Q8 { k, d, h, expn, emb, pemb, bemb, w1, m1, b1, w2, m2, b2, wo, mo, bo, wb, exp, tbl: vec![], w2t: vec![], wot: vec![], fp: 0 }.finish())
+        Ok(Q8 { k, d, h, emb, pemb, bemb, w1, m1, b1, w2, m2, b2, wo, mo, bo, wb, exp, tbl: vec![], w2t: vec![], wot: vec![], fp: 0 }.finish())
     }
 
     /// Small random model for tests.
@@ -224,7 +271,7 @@ impl Q8 {
         let bo = r2(256, 500);
         let wb = r2(NP * NB, 40);
         let exp = (0..768).map(|dd| (16777216.0 * (-(dd as f64) / 32.0).exp()).round() as u32).collect();
-        Q8 { k, d, h, expn: 768, emb, pemb, bemb, w1, m1, b1, w2, m2, b2, wo, mo, bo, wb, exp, tbl: vec![], w2t: vec![], wot: vec![], fp: 0 }.finish()
+        Q8 { k, d, h, emb, pemb, bemb, w1, m1, b1, w2, m2, b2, wo, mo, bo, wb, exp, tbl: vec![], w2t: vec![], wot: vec![], fp: 0 }.finish()
     }
 
     /// Logits (units of 2^-5 nat) for one byte; `tok` = the k context bytes (most recent first, PAD before the start), `feats` = predictor outputs.
@@ -280,23 +327,6 @@ impl Q8 {
                 s.lg[e as usize] += self.wb[m * NB + b as usize];
             }
         }
-    }
-
-    /// Integer cumulative frequencies from logits; returns the total.
-    pub fn cum_freqs(&self, lg: &[i32], cum: &mut [u32; 257]) -> u32 {
-        let mx = *lg.iter().max().unwrap();
-        let mut sum = 0u64;
-        let mut w = [0u32; 256];
-        for c in 0..256 {
-            let d = (mx - lg[c]) as usize;
-            w[c] = if d < self.expn { self.exp[d] } else { 0 };
-            sum += w[c] as u64;
-        }
-        cum[0] = 0;
-        for c in 0..256 {
-            cum[c + 1] = cum[c] + 1 + (w[c] as u64 * (TOT as u64 - 256) / sum) as u32;
-        }
-        cum[256]
     }
 }
 
@@ -368,9 +398,9 @@ fn context(data: &[u8], t: usize, k: usize, out: &mut [u16]) {
 }
 
 /// Code one block (independent predictors, no state shared with other blocks).
-pub fn encode_block(m: &Q8, data: &[u8]) -> Vec<u8> {
-    let mut s = Q8Scratch::new(m.h);
-    let mut ctx = vec![0u16; m.k];
+pub fn encode_block<M: IntModel>(m: &M, data: &[u8]) -> Vec<u8> {
+    let mut s = m.state();
+    let mut ctx = vec![0u16; m.context_len()];
     let mut feats = [0u16; NP];
     let mut pr = Predictors::new(data.len());
     let (mut cum, mut cum2) = ([0u32; 257], [0u32; 257]);
@@ -378,9 +408,8 @@ pub fn encode_block(m: &Q8, data: &[u8]) -> Vec<u8> {
     let mut e = Encoder::new();
     for t in 0..data.len() {
         pr.predict(&data[..t], &mut feats);
-        context(data, t, m.k, &mut ctx);
-        m.forward(&mut s, &ctx, &feats);
-        let total = m.cum_freqs(&s.lg, &mut cum);
+        context(data, t, m.context_len(), &mut ctx);
+        let total = cum_freqs(m.exp_table(), m.logits(&mut s, &ctx, &feats), &mut cum);
         let total2 = esc.mix(&cum, total, &mut cum2);
         let b = data[t] as usize;
         e.encode(cum2[b], cum2[b + 1] - cum2[b], total2);
@@ -390,9 +419,9 @@ pub fn encode_block(m: &Q8, data: &[u8]) -> Vec<u8> {
     e.finish()
 }
 
-pub fn decode_block(m: &Q8, payload: &[u8], n: usize) -> Vec<u8> {
-    let mut s = Q8Scratch::new(m.h);
-    let mut ctx = vec![0u16; m.k];
+pub fn decode_block<M: IntModel>(m: &M, payload: &[u8], n: usize) -> Vec<u8> {
+    let mut s = m.state();
+    let mut ctx = vec![0u16; m.context_len()];
     let mut feats = [0u16; NP];
     let mut pr = Predictors::new(n);
     let (mut cum, mut cum2) = ([0u32; 257], [0u32; 257]);
@@ -401,9 +430,8 @@ pub fn decode_block(m: &Q8, payload: &[u8], n: usize) -> Vec<u8> {
     let mut d = Decoder::new(payload);
     for t in 0..n {
         pr.predict(&out, &mut feats);
-        context(&out, t, m.k, &mut ctx);
-        m.forward(&mut s, &ctx, &feats);
-        let total = m.cum_freqs(&s.lg, &mut cum);
+        context(&out, t, m.context_len(), &mut ctx);
+        let total = cum_freqs(m.exp_table(), m.logits(&mut s, &ctx, &feats), &mut cum);
         let total2 = esc.mix(&cum, total, &mut cum2);
         let target = d.target(total2);
         let sym = cum2.partition_point(|&c| c <= target) - 1;
@@ -450,13 +478,13 @@ fn par_blocks<T: Send>(nb: usize, threads: usize, f: impl Fn(usize) -> T + Sync)
 }
 
 /// File: "NCz" | 6 | crc32 | fingerprint | n varint | nblocks varint | per block payload length varint | payloads. Raw fallback = mode 0.
-pub fn compress_q8(m: &Q8, data: &[u8], nblocks: usize, threads: usize) -> Vec<u8> {
+pub fn compress_q8<M: IntModel>(m: &M, data: &[u8], nblocks: usize, threads: usize) -> Vec<u8> {
     let bounds = block_bounds(data.len(), nblocks);
     let payloads = par_blocks(bounds.len(), threads, |i| encode_block(m, &data[bounds[i].0..bounds[i].1]));
     pack_q8(m, data, &payloads)
 }
 
-pub fn pack_q8(m: &Q8, data: &[u8], payloads: &[Vec<u8>]) -> Vec<u8> {
+pub fn pack_q8<M: IntModel>(m: &M, data: &[u8], payloads: &[Vec<u8>]) -> Vec<u8> {
     let mut o = b"NCz".to_vec();
     o.push(6);
     o.extend_from_slice(&crc32(data).to_le_bytes());
@@ -479,7 +507,7 @@ pub fn pack_q8(m: &Q8, data: &[u8], payloads: &[Vec<u8>]) -> Vec<u8> {
     o
 }
 
-pub fn decompress_q8(m: &Q8, b: &[u8], threads: usize) -> Result<Vec<u8>, String> {
+pub fn decompress_q8<M: IntModel>(m: &M, b: &[u8], threads: usize) -> Result<Vec<u8>, String> {
     if b.len() < 8 || &b[..3] != b"NCz" {
         return Err("not an NCz file".into());
     }
@@ -523,7 +551,7 @@ pub fn decompress_q8(m: &Q8, b: &[u8], threads: usize) -> Result<Vec<u8>, String
 }
 
 /// Ideal code length (bits) of each file under the integer model, single block; parallel over files.
-pub fn evaluate_q8(m: &Q8, files: &[&[u8]]) -> Vec<f64> {
+pub fn evaluate_q8<M: IntModel>(m: &M, files: &[&[u8]]) -> Vec<f64> {
     let next = AtomicUsize::new(0);
     let mut out = vec![0f64; files.len()];
     thread::scope(|sc| {
@@ -538,14 +566,13 @@ pub fn evaluate_q8(m: &Q8, files: &[&[u8]]) -> Vec<f64> {
                         }
                         let data = files[i];
                         let feats_all = precompute(data);
-                        let mut s = Q8Scratch::new(m.h);
-                        let mut ctx = vec![0u16; m.k];
+                        let mut s = m.state();
+                        let mut ctx = vec![0u16; m.context_len()];
                         let mut cum = [0u32; 257];
                         let mut bits = 0f64;
                         for t in 0..data.len() {
-                            context(data, t, m.k, &mut ctx);
-                            m.forward(&mut s, &ctx, &feats_all[t * NP..(t + 1) * NP]);
-                            let total = m.cum_freqs(&s.lg, &mut cum);
+                            context(data, t, m.context_len(), &mut ctx);
+                            let total = cum_freqs(m.exp_table(), m.logits(&mut s, &ctx, &feats_all[t * NP..(t + 1) * NP]), &mut cum);
                             let b = data[t] as usize;
                             bits += (total as f64 / (cum[b + 1] - cum[b]) as f64).log2();
                         }
@@ -601,7 +628,7 @@ mod tests {
             *v = (c as i32 * 37) % 400 - 200;
         }
         let mut cum = [0u32; 257];
-        let total = m.cum_freqs(&lg, &mut cum);
+        let total = cum_freqs(&m.exp, &lg, &mut cum);
         assert!(total <= TOT && cum.windows(2).all(|w| w[1] > w[0]));
     }
 }

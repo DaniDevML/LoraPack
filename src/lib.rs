@@ -5,4 +5,5 @@ pub mod model;
 pub mod pred;
 pub mod q8;
 pub mod rc;
+pub mod rec;
 pub mod train;
