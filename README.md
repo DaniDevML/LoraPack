@@ -128,10 +128,11 @@ The base network can be replaced; the `--base` file's header selects the model f
 | Base | Parameters | enwik8 test | web | Python | all 83 files | Decode (1 core) | Notes |
 |---|---:|---:|---:|---:|---:|---:|---|
 | MLP (the release `base-v1`) | 1.3 M | 1.679 | 1.895 | 1.224 | 2.878 | 76 KB/s | adapters on any layer |
-| GRU (`src/gru.rs`) | 1.3 M | **1.501** | 1.828 | 1.317 | 2.879 | 12.0 KB/s | adapters on the output layer; 39 of 83 files choose one |
-| int8 MLP (`src/q8.rs`) | 12.2 M | 1.607 | **1.808** | **1.162** | 2.898 | 24.7 KB/s (140 on 12 threads, 256 blocks) | integer-only, bit-exact CPU/GPU; no adapters |
+| GRU (`src/gru.rs`) | 1.3 M | 1.501 | 1.828 | 1.317 | 2.879 | 12.0 KB/s | adapters on the output layer; 39 of 83 files choose one |
+| int8 MLP (`src/q8.rs`) | 12.2 M | 1.607 | 1.808 | 1.162 | 2.898 | 24.7 KB/s (140 on 12 threads, 256 blocks) | integer-only, bit-exact CPU/GPU; no adapters |
+| integer recurrent (`src/rec.rs`) | 5.8 M | **1.220** | **1.398** | **0.796** | **2.048** | 5.7 KB/s (30 on 8 threads, 8 blocks) | integer-only; no adapters; trained on 8 GB, the others on far less |
 
-Bits per byte, base model alone. Details, the adapter question and the training commands: [`docs/recurrent-base.md`](docs/recurrent-base.md), [`docs/int8-gpu.md`](docs/int8-gpu.md); the paper has them in Section V-J.
+Bits per byte, base model alone. Details, the adapter question and the training commands: [`docs/recurrent-base.md`](docs/recurrent-base.md), [`docs/int8-gpu.md`](docs/int8-gpu.md), [`docs/recurrent-int8.md`](docs/recurrent-int8.md); the paper has them in Section V-J.
 The int8 model can be coded on a GPU and read on a CPU (or the reverse) byte for byte, but the GPU was not faster on a GTX 1060, so that code lives on the **`legacy`** branch together with instructions to
 run, change and extend it (`LEGACY.md`). Trained GRU and int8 models are not published; train them with `tools/gpu_train_gru.py` and `tools/qat_train.py`.
 

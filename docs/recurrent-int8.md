@@ -67,8 +67,38 @@ cosine decay to 1e-4, with the penalties above. Same validation files, bits per 
 
 The full run scores 18 % fewer bits than the pilot. The model is the best one of the hourly scorings (step 323,122, a 6.0 MB
 file), so it was chosen on these files; in the trainer's simulation it scored 1.2615, against 1.2625 for the final step,
-so the choice makes little difference. The test files have not been scored. The note above on Python licence headers
-applies here too.
+so the choice makes little difference.
+
+### Test files
+
+The 8 GB model (`lorapack_int_recurrent_8gb.ncr` in the `variants-v1` release) coded every test file with the integer
+engine as a single block, without adapters; all 84 files decompressed to the original bytes. Sizes are whole output
+files. Bits per byte over 83 distinct files (`pic` is the same file as `ptt5`); Calgary is shown without `pic`, as in the
+tables for the other base models:
+
+| suite | bytes | MLP base | MLP + adapters | GRU | int8 MLP | **this model** | best classical |
+|---|---|---|---|---|---|---|---|
+| enwik8 | 5,000,000 | 1.679 | 1.674 | 1.501 | 1.607 | **1.220** | 2.062 (PPMd) |
+| web | 745,573 | 1.895 | 1.895 | 1.828 | 1.808 | **1.398** | 2.435 (zstd with dictionary) |
+| Python | 241,694 | 1.224 | 1.224 | 1.317 | 1.162 | **0.796** | 1.567 (zstd with dictionary) |
+| Canterbury | 2,810,784 | 2.542 | 1.303 | 2.546 | 2.553 | **1.123** | 1.397 (brotli) |
+| Calgary | 2,628,406 | 2.591 | 2.160 | 2.574 | 2.614 | **1.820** | 2.208 (PPMd) |
+| Silesia (first MiB of each) | 12,582,912 | 3.580 | 2.916 | 3.658 | 3.645 | 2.694 | **2.490** (PPMd) |
+| all | 24,009,369 | 2.878 | 2.337 | 2.879 | 2.898 | **2.048** | 2.273 (PPMd) |
+
+Its output is smaller than the MLP base alone on all 83 files, than the MLP with its best adapter on 77, and than every
+classical compressor tested on 70. On Silesia, PPMd is still smaller in total.
+
+How to read the table:
+
+- The other neural models were trained on the far smaller first data set, so this compares trained models, not
+  architectures.
+- The model was chosen on the validation files, not on these.
+- The overlap filter leaves short shared text, listed under the training data above.
+- The files were decoded on the machine that compressed them; this run did not check decoding on another CPU.
+
+Per-file sizes are in `bench/results_rec/test.tsv`, the model's SHA-256 in `bench/results_rec/model_sha256.txt`; rerun with
+`bench/score_int.sh <data>/test <run>/best.ncr bench/results_rec/test.tsv`.
 
 ### Speed
 
