@@ -1,25 +1,29 @@
-# 2026-12-23T20:50Z  file: enwik8_test_0.txt, 1000000 bytes, sha256 9fb4d776b32de68d
+# 2026-12-25T11:17Z  file: enwik8_test_0.txt, 1000000 bytes, sha256 9fb4d776b32de68d
 # models (sha256): mlp ee41171e3556d2c7  gru d7ca6e971a50f732  int8 9104ef884be2672d
-# note: a GPU training job was running on the same machine (i7-8700); it uses about one CPU thread
+# note: no training or other jobs running (i7-8700)
 config	run	compressed	t_enc_s	t_dec_s	enc_KB_s	dec_KB_s
-mlp_1core	1	214986	13.11	13.61	74.5	71.7
-mlp_1core	2	214986	13.08	13.47	74.6	72.5
-mlp_1core	3	214986	13.27	13.32	73.6	73.3
-int8_1core_1block	1	205645	41.63	41.52	23.5	23.5
-int8_1core_1block	2	205645	41.71	41.09	23.4	23.8
-int8_1core_1block	3	205645	41.49	41.29	23.5	23.7
-int8_1core_1block_portable	1	205645	51.65	52.39	18.9	18.6
-int8_1core_1block_portable	2	205645	51.77	52.40	18.9	18.6
-int8_1core_1block_portable	3	205645	52.37	51.66	18.6	18.9
-int8_12threads_256blocks	1	222850	6.86	6.90	142.4	141.6
-int8_12threads_256blocks	2	222850	6.99	7.21	139.6	135.4
-int8_12threads_256blocks	3	222850	7.61	7.66	128.3	127.5
-int8_6threads_256blocks	1	222850	9.88	9.62	98.8	101.5
-int8_6threads_256blocks	2	222850	9.64	9.36	101.3	104.3
-int8_6threads_256blocks	3	222850	9.39	9.57	104.0	102.1
-gru_1core	1	191788	85.56	84.78	11.4	11.5
-gru_1core	2	191788	85.08	84.83	11.5	11.5
-gru_1core	3	191788	85.63	85.82	11.4	11.4
+mlp_1core	1	214986	12.92	12.78	75.6	76.4
+mlp_1core	2	214986	12.71	12.86	76.8	75.9
+mlp_1core	3	214986	12.79	12.72	76.3	76.7
+int8_1core_1block	1	205645	40.12	39.56	24.3	24.7
+int8_1core_1block	2	205645	40.10	40.63	24.4	24.0
+int8_1core_1block	3	205645	39.63	39.13	24.6	25.0
+int8_1core_1block_portable	1	205645	49.22	49.24	19.8	19.8
+int8_1core_1block_portable	2	205645	50.68	50.00	19.3	19.5
+int8_1core_1block_portable	3	205645	49.12	49.28	19.9	19.8
+int8_12threads_256blocks	1	222850	6.73	6.77	145.1	144.3
+int8_12threads_256blocks	2	222850	6.82	6.98	143.2	140.0
+int8_12threads_256blocks	3	222850	7.57	7.64	129.0	127.9
+int8_6threads_256blocks	1	222850	9.15	9.23	106.7	105.8
+int8_6threads_256blocks	2	222850	9.42	9.14	103.6	106.9
+int8_6threads_256blocks	3	222850	9.35	9.08	104.4	107.5
+gru_1core	1	191788	81.75	81.78	11.9	11.9
+gru_1core	2	191788	81.66	81.47	12.0	12.0
+gru_1core	3	191788	81.87	81.50	11.9	12.0
 # below: enwik8_test_0.txt online (compress also codes the base-only candidate), then x-ray.1m
-mlp_online_1core	1	213662	190.71	177.20	5.1	5.5
-int8_1core_512blocks_binary	1	821155	161.57	160.34	6.3	6.4
+mlp_online_1core	1	213662	185.16	172.24	5.3	5.7
+mlp_online_1core	2	213662	191.39	171.18	5.1	5.7
+mlp_online_1core	3	213662	183.06	170.42	5.3	5.7
+int8_1core_512blocks_binary	1	821155	160.07	152.85	6.4	6.7
+int8_1core_512blocks_binary	2	821155	155.31	157.90	6.6	6.5
+int8_1core_512blocks_binary	3	821155	152.93	153.05	6.7	6.7
