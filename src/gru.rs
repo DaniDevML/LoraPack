@@ -16,7 +16,7 @@ use crate::math::*;
 use crate::model::{cum_freqs, lora_bwd, lora_fwd, Config, Lora};
 use crate::pred::{precompute, unpack, Predictors, NB, NONE, NP};
 use crate::rc::{Decoder, Encoder};
-use crate::train::{cosine, num_threads, Adam};
+use crate::train::{chunked_grad, cosine, num_threads, Adam, GRAD_CHUNK};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
@@ -415,7 +415,7 @@ pub fn finetune_gru(base: &GruBase, st: &States, data: &[u8], o: &GruTune) -> Lo
     let total = n.div_ceil(batch) * o.epochs;
     let mut rng = Rng(o.seed ^ 0xdeadbeefcafe);
     let mut adam = Adam::new(lora.p.len());
-    let nt = num_threads().min(batch.div_ceil(16)).max(1);
+    let nt = num_threads();
     let mut step = 0;
     for _ in 0..o.epochs {
         for i in (1..idx.len()).rev() {
@@ -423,35 +423,20 @@ pub fn finetune_gru(base: &GruBase, st: &States, data: &[u8], o: &GruTune) -> Lo
         }
         for b in idx.chunks(batch) {
             let glen = lora.p.len();
-            let chunk = b.len().div_ceil(nt).max(1);
-            let mut g = vec![0f32; glen];
             let lr_ref = &lora;
-            thread::scope(|sc| {
-                let hsd: Vec<_> = b
-                    .chunks(chunk)
-                    .map(|part| {
-                        let (hs, pre, feats) = (hs, pre, feats);
-                        sc.spawn(move || {
-                            let mut gl = vec![0f32; glen];
-                            let (mut u, mut du) = (vec![0f32; lr_ref.rank], vec![0f32; lr_ref.rank]);
-                            let mut lg = [0f32; 256];
-                            for &t in part {
-                                let t = t as usize;
-                                let hid = &hs[t * h..(t + 1) * h];
-                                base.logits_from_pre(&pre[t * 256..(t + 1) * 256], hid, &feats[t * NP..(t + 1) * NP], Some(lr_ref), &mut u, &mut lg);
-                                softmax(&mut lg);
-                                lg[data[t] as usize] -= 1.0;
-                                lora_bwd(lr_ref, 2, hid, &u, &lg, &mut gl, None, &mut du);
-                            }
-                            gl
-                        })
-                    })
-                    .collect();
-                for hh in hsd {
-                    for (a, c) in g.iter_mut().zip(hh.join().unwrap()) {
-                        *a += c;
-                    }
+            // fixed split and summation order: the result must not depend on the number of cores
+            let (mut g, _) = chunked_grad(b, GRAD_CHUNK, nt, glen, |part, gl| {
+                let (mut u, mut du) = (vec![0f32; lr_ref.rank], vec![0f32; lr_ref.rank]);
+                let mut lg = [0f32; 256];
+                for &t in part {
+                    let t = t as usize;
+                    let hid = &hs[t * h..(t + 1) * h];
+                    base.logits_from_pre(&pre[t * 256..(t + 1) * 256], hid, &feats[t * NP..(t + 1) * NP], Some(lr_ref), &mut u, &mut lg);
+                    softmax(&mut lg);
+                    lg[data[t] as usize] -= 1.0;
+                    lora_bwd(lr_ref, 2, hid, &u, &lg, gl, None, &mut du);
                 }
+                0.0
             });
             let inv = 1.0 / b.len() as f32;
             for v in g.iter_mut() {

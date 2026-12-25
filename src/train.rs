@@ -12,22 +12,75 @@ pub fn num_threads() -> usize {
     thread::available_parallelism().map_or(4, |n| n.get())
 }
 
+/// Items per gradient chunk in the adapter search. A format-independent constant, but changing it changes which
+/// adapters the search finds (in the last bits), and so the compressed bytes.
+pub const GRAD_CHUNK: usize = 16;
+
+/// Splits `items` into chunks of `chunk`, runs `f` on each (on up to `threads` threads) and adds the gradients
+/// and losses up in chunk order. The result depends on `chunk` but not on `threads` or on scheduling, because
+/// floating-point sums are always taken in the same order.
+pub fn chunked_grad<T: Sync>(
+    items: &[T],
+    chunk: usize,
+    threads: usize,
+    glen: usize,
+    f: impl Fn(&[T], &mut [f32]) -> f64 + Sync,
+) -> (Vec<f32>, f64) {
+    let parts: Vec<&[T]> = items.chunks(chunk.max(1)).collect();
+    let nt = threads.clamp(1, parts.len().max(1));
+    let mut done: Vec<Option<(Vec<f32>, f64)>> = (0..parts.len()).map(|_| None).collect();
+    thread::scope(|sc| {
+        let hs: Vec<_> = (0..nt)
+            .map(|w| {
+                let (parts, f) = (&parts, &f);
+                sc.spawn(move || {
+                    (w..parts.len())
+                        .step_by(nt)
+                        .map(|i| {
+                            let mut g = vec![0f32; glen];
+                            let l = f(parts[i], &mut g);
+                            (i, g, l)
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        for h in hs {
+            for (i, g, l) in h.join().unwrap() {
+                done[i] = Some((g, l));
+            }
+        }
+    });
+    let mut total = vec![0f32; glen];
+    let mut loss = 0f64;
+    for (g, l) in done.into_iter().flatten() {
+        for (a, b) in total.iter_mut().zip(&g) {
+            *a += *b;
+        }
+        loss += l;
+    }
+    (total, loss)
+}
+
 pub struct Adam {
     m: Vec<f32>,
     v: Vec<f32>,
-    t: i32,
+    b1t: f32,
+    b2t: f32,
 }
 
 impl Adam {
     pub fn new(n: usize) -> Adam {
-        Adam { m: vec![0.0; n], v: vec![0.0; n], t: 0 }
+        Adam { m: vec![0.0; n], v: vec![0.0; n], b1t: 1.0, b2t: 1.0 }
     }
     pub fn step(&mut self, p: &mut [f32], g: &[f32], lr: f32) {
         const B1: f32 = 0.9;
         const B2: f32 = 0.999;
-        self.t += 1;
-        let c1 = 1.0 - B1.powi(self.t);
-        let c2 = 1.0 - B2.powi(self.t);
+        // running products rather than powi, whose rounding is not specified
+        self.b1t *= B1;
+        self.b2t *= B2;
+        let c1 = 1.0 - self.b1t;
+        let c2 = 1.0 - self.b2t;
         for i in 0..p.len() {
             self.m[i] = B1 * self.m[i] + (1.0 - B1) * g[i];
             self.v[i] = B2 * self.v[i] + (1.0 - B2) * g[i] * g[i];
@@ -37,11 +90,25 @@ impl Adam {
 }
 
 pub fn cosine(step: usize, total: usize, lr: f32) -> f32 {
-    let f = step as f32 / total.max(1) as f32;
-    lr * (0.05 + 0.95 * 0.5 * (1.0 + (std::f32::consts::PI * f).cos()))
+    let f = step as f64 / total.max(1) as f64;
+    lr * (0.05 + 0.95 * 0.5 * (1.0 + cos_pi(f) as f32))
 }
 
-/// Sum of gradients and loss (nats) over `items` = (doc, position).
+/// cos(pi * f) for f in [0, 1], from a Taylor series: the platform's libm cos may differ in the last bit, which
+/// would make the adapter search give different bytes on different machines.
+fn cos_pi(f: f64) -> f64 {
+    let (x, sign) = if f <= 0.5 { (std::f64::consts::PI * f, 1.0) } else { (std::f64::consts::PI * (1.0 - f), -1.0) };
+    let x2 = x * x;
+    let (mut term, mut sum) = (1.0f64, 1.0f64);
+    for k in 1..10 {
+        term *= -x2 / ((2 * k - 1) * (2 * k)) as f64;
+        sum += term;
+    }
+    sign * sum
+}
+
+/// Sum of gradients and loss (nats) over `items` = (doc, position). For adapters the split into chunks is fixed,
+/// so the result does not depend on the number of cores; base training splits by core count (one buffer each).
 fn par_grad(
     base: &Base,
     lora: Option<&Lora>,
@@ -52,42 +119,24 @@ fn par_grad(
 ) -> (Vec<f32>, f64) {
     let glen = if want_base { base.p.len() } else { lora.unwrap().p.len() };
     let rank = lora.map_or(1, |l| l.rank);
-    let chunk = items.len().div_ceil(nthreads).max(1);
-    let mut total = vec![0f32; glen];
-    let mut loss = 0f64;
-    thread::scope(|sc| {
-        let hs: Vec<_> = items
-            .chunks(chunk)
-            .map(|part| {
-                sc.spawn(move || {
-                    let mut s = Scratch::new(base.cfg, rank);
-                    let mut g = vec![0f32; glen];
-                    let mut ctx = vec![0u16; base.cfg.slots()];
-                    let mut l = 0f64;
-                    for &(di, t) in part {
-                        let doc = &docs[di as usize];
-                        let tt = t as usize;
-                        make_tokens(&doc.bytes, tt, base.cfg.k, &doc.feats[tt * NP..], &mut ctx);
-                        let tgt = doc.bytes[tt] as usize;
-                        l += if want_base {
-                            backward(base, None, &ctx, tgt, &mut s, Some(&mut g), None)
-                        } else {
-                            backward(base, lora, &ctx, tgt, &mut s, None, Some(&mut g))
-                        } as f64;
-                    }
-                    (g, l)
-                })
-            })
-            .collect();
-        for h in hs {
-            let (g, l) = h.join().unwrap();
-            for (a, b) in total.iter_mut().zip(&g) {
-                *a += *b;
-            }
-            loss += l;
+    let chunk = if want_base { items.len().div_ceil(nthreads) } else { GRAD_CHUNK };
+    chunked_grad(items, chunk, nthreads, glen, |part, g| {
+        let mut s = Scratch::new(base.cfg, rank);
+        let mut ctx = vec![0u16; base.cfg.slots()];
+        let mut l = 0f64;
+        for &(di, t) in part {
+            let doc = &docs[di as usize];
+            let tt = t as usize;
+            make_tokens(&doc.bytes, tt, base.cfg.k, &doc.feats[tt * NP..], &mut ctx);
+            let tgt = doc.bytes[tt] as usize;
+            l += if want_base {
+                backward(base, None, &ctx, tgt, &mut s, Some(&mut *g), None)
+            } else {
+                backward(base, lora, &ctx, tgt, &mut s, None, Some(&mut *g))
+            } as f64;
         }
-    });
-    (total, loss)
+        l
+    })
 }
 
 /// Ideal code length in bits of every document under `base` (no adapters): what the arithmetic coder
@@ -209,7 +258,7 @@ pub fn finetune(base: &Base, data: &[u8], o: &TuneOpts) -> Lora {
     let total = steps_per_epoch * o.epochs;
     let mut rng = Rng(o.seed ^ 0xdeadbeefcafe);
     let mut adam = Adam::new(lora.p.len());
-    let nt = num_threads().min(batch.div_ceil(16)).max(1);
+    let nt = num_threads();
     let mut step = 0;
     let t0 = Instant::now();
     for ep in 0..o.epochs {
@@ -273,4 +322,39 @@ pub fn make_docs(raw: Vec<Vec<u8>>) -> Vec<Doc> {
         }
     });
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cos_pi_matches_cos() {
+        for i in 0..=1000 {
+            let f = i as f64 / 1000.0;
+            assert!((cos_pi(f) - (std::f64::consts::PI * f).cos()).abs() < 1e-12, "{f}");
+        }
+    }
+
+    #[test]
+    fn adapter_gradient_is_independent_of_the_thread_count() {
+        let cfg = Config { k: 3, d: 4, h: 16 };
+        let mut base = Base::random(cfg, 7);
+        base.build_table();
+        let mut lora = Lora::random(cfg, 2, 7, 5);
+        let mut rng = Rng(3);
+        for v in lora.p.iter_mut() {
+            *v += 0.3 * rng.uni();
+        }
+        let docs = vec![Doc::new(b"the quick brown fox jumps over the lazy dog. ".repeat(8))];
+        let items: Vec<(u32, u32)> = (0..256).map(|t| (0, (t * 7 % 360) as u32)).collect();
+        let bits = |n| {
+            let (g, l) = par_grad(&base, Some(&lora), false, &items, &docs, n);
+            (g.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), l.to_bits())
+        };
+        let one = bits(1);
+        for n in [2, 3, 5, 12, 64] {
+            assert!(bits(n) == one, "{n} threads");
+        }
+    }
 }

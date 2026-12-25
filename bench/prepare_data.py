@@ -20,6 +20,12 @@ Requires only the Python standard library and `curl`.
 import gzip, hashlib, json, os, random, subprocess, sys, tarfile, zipfile, zlib
 
 HF = "https://huggingface.co/datasets"
+# dataset revisions are pinned, and every download must have the SHA-256 recorded in data_manifest.json
+C4_REV = "1588ec454efa1a09f29cd18ddd04fe05fc8653a2"
+PY_TRAIN_REV = "3e6ab65f2864931e041f6a82db9b5a6ec2b71ab4"
+PY_VALID_REV = "4db92d2ec0c1b4c41eeb439cfae16854511d9dcd"
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data_manifest.json")) as _f:
+    PINNED = {k: v["sha256"] for k, v in json.load(_f)["downloads"].items()}
 SOURCES = {
     # name: (url, byte range or None)
     "enwik8": ("http://mattmahoney.net/dc/enwik8.zip", None),
@@ -28,10 +34,10 @@ SOURCES = {
     "canterbury": ("https://web.archive.org/web/2023id_/http://corpus.canterbury.ac.nz/resources/cantrbry.tar.gz", None),
     "calgary": ("https://web.archive.org/web/2023id_/http://corpus.canterbury.ac.nz/resources/calgary.tar.gz", None),
     # prefixes of gzip'd JSON-lines shards (a truncated gzip stream is decoded up to its end)
-    "c4_train": (f"{HF}/allenai/c4/resolve/main/en/c4-train.00000-of-01024.json.gz", 30_000_000),
-    "c4_valid": (f"{HF}/allenai/c4/resolve/main/en/c4-validation.00000-of-00008.json.gz", 8_000_000),
-    "py_train": (f"{HF}/codeparrot/codeparrot-clean-train/resolve/main/file-000000000001.json.gz", 22_000_000),
-    "py_valid": (f"{HF}/codeparrot/codeparrot-clean-valid/resolve/main/file-000000000054.json.gz", 12_000_000),
+    "c4_train": (f"{HF}/allenai/c4/resolve/{C4_REV}/en/c4-train.00000-of-01024.json.gz", 30_000_000),
+    "c4_valid": (f"{HF}/allenai/c4/resolve/{C4_REV}/en/c4-validation.00000-of-00008.json.gz", 8_000_000),
+    "py_train": (f"{HF}/codeparrot/codeparrot-clean-train/resolve/{PY_TRAIN_REV}/file-000000000001.json.gz", 22_000_000),
+    "py_valid": (f"{HF}/codeparrot/codeparrot-clean-valid/resolve/{PY_VALID_REV}/file-000000000054.json.gz", 12_000_000),
 }
 CANTERBURY = {"alice29.txt": 152089, "asyoulik.txt": 125179, "cp.html": 24603, "fields.c": 11150, "grammar.lsp": 3721,
               "kennedy.xls": 1029744, "lcet10.txt": 426754, "plrabn12.txt": 481861, "ptt5": 513216, "sum": 38240, "xargs.1": 4227}
@@ -63,7 +69,10 @@ def fetch(root, name):
         print("downloading", url, flush=True)
         subprocess.run(cmd, check=True)
         os.replace(path + ".part", path)
-    manifest["downloads"][name] = {"url": url, "bytes": os.path.getsize(path), "sha256": sha256(path), "prefix_only": bool(rng)}
+    digest = sha256(path)
+    if digest != PINNED[name]:
+        sys.exit(f"{path}: SHA-256 {digest} differs from the recorded {PINNED[name]}")
+    manifest["downloads"][name] = {"url": url, "bytes": os.path.getsize(path), "sha256": digest, "prefix_only": bool(rng)}
     return path
 
 

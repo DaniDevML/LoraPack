@@ -11,4 +11,7 @@ while read -r name want; do
   got=$(sha "ci-out/$name.out")
   if [ "$got" = "$want" ]; then echo "OK   $name"; else echo "FAIL $name (got $got, want $want)"; fail=1; fi
 done < ci-out/SHA256SUMS
+# The adapter search must give the same bytes on every machine, whatever its core count: repeat it and compare.
+"$bin" compress ci-out/adapters.input ci-out/adapters.again --base "$model" --ranks 1,2 --masks 4,7 --qbits 5 --epochs 3 --seed 0
+if cmp -s ci-out/adapters.ncz ci-out/adapters.again; then echo "OK   adapter search: same bytes"; else echo "FAIL adapter search: different bytes"; fail=1; fi
 exit $fail

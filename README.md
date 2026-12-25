@@ -134,7 +134,7 @@ The base network can be replaced; the `--base` file's header selects the model f
 
 Bits per byte, base model alone. Details, the adapter question and the training commands: [`docs/recurrent-base.md`](docs/recurrent-base.md), [`docs/int8-gpu.md`](docs/int8-gpu.md), [`docs/recurrent-int8.md`](docs/recurrent-int8.md); the paper has them in Section V-J.
 The int8 model can be coded on a GPU and read on a CPU (or the reverse) byte for byte, but the GPU was not faster on a GTX 1060, so that code lives on the **`legacy`** branch together with instructions to
-run, change and extend it (`LEGACY.md`). Trained GRU and int8 models are not published; train them with `tools/gpu_train_gru.py` and `tools/qat_train.py`.
+run, change and extend it (`LEGACY.md`). The trained GRU, int8 and integer recurrent models are in the [`variants-v1` release](https://github.com/DaniDevML/LoraPack/releases/tag/variants-v1); the trainers are `tools/gpu_train_gru.py`, `tools/qat_train.py` and `tools/train_rec.py`.
 
 ## Quick start
 
@@ -145,8 +145,10 @@ cargo build --release --examples
 cargo test --release            # gradient checks, coder and end-to-end round-trip tests
 ```
 
-**1. Get the data and build the splits** (downloads about 170 MB from the public sources; every download's SHA-256
-is recorded). Nothing on your machine is used:
+**1. Get the data and build the splits** (downloads about 170 MB from the public sources). The dataset revisions are
+pinned and every download must have the SHA-256 recorded in [`bench/data_manifest.json`](bench/data_manifest.json);
+the hashes of the training files are in [`bench/train_files.sha256`](bench/train_files.sha256) (for the 8 GB set:
+`bench/data_manifest_v2.json` and `bench/train_shards.sha256`). Nothing on your machine is used:
 
 ```bash
 python bench/prepare_data.py /path/to/data
@@ -199,8 +201,9 @@ curl -L -o base.ncb https://github.com/DaniDevML/LoraPack/releases/download/base
 
 A fingerprint of the base model is stored in every file; decoding with a different base is rejected.
 
-**5. Reproduce the test benchmark** (with the model and settings frozen first). You need `zstd` dictionaries trained on the
-training split (`zstd --train-fastcover -r train --maxdict=112640` and `--maxdict=2172528`):
+**5. Reproduce the test benchmark** (with the model and settings frozen first). The baselines use `zstd` dictionaries trained
+on the training split (`zstd --train-fastcover -r train --maxdict=112640` and `--maxdict=2172528`); the ones used here are
+`zstd_small.dict` and `zstd_large.dict` in the [`variants-v1` release](https://github.com/DaniDevML/LoraPack/releases/tag/variants-v1):
 
 ```bash
 BASE=base.ncb ZDICT_SMALL=small.dict ZDICT_LARGE=large.dict bench/run_all.sh /path/to/data bench/results
@@ -244,7 +247,8 @@ This is a research prototype.
 - Both parties must hold a bit-identical base model; there is no model distribution mechanism.
 - Decoding is slow and sequential by nature of the method.
 - The base model only knows text and code; binary formats and already-compressed data are handled badly.
-- Cross-machine determinism is tested in CI on a few small files, not on every file.
+- Cross-machine determinism (decoding, and the adapter search producing the same bytes) is tested in CI on a few small
+  files, not on every file.
 - One base-model training run per configuration; differences of about 1% between models are not meaningful.
 
 ## License

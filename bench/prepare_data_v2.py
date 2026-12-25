@@ -22,12 +22,17 @@ import gzip, hashlib, io, json, lzma, math, os, random, struct, subprocess, sys,
 
 MB = 1_000_000
 HF = "https://huggingface.co/datasets"
-DEB = "http://deb.debian.org/debian"
+# the dataset revisions and the Debian snapshot are pinned; downloads must match data_manifest_v2.json
+DEB = "http://snapshot.debian.org/archive/debian/20261224T000000Z"
+C4_REV = "1588ec454efa1a09f29cd18ddd04fe05fc8653a2"
+PY_REV = "3e6ab65f2864931e041f6a82db9b5a6ec2b71ab4"
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data_manifest_v2.json")) as _f:
+    PINNED = {k: v["sha256"] for k, v in json.load(_f)["downloads"].items()}
 SOURCES = {"enwik8": "http://mattmahoney.net/dc/enwik8.zip", "enwik9": "http://mattmahoney.net/dc/enwik9.zip"}
 for i in range(1, 5):
-    SOURCES[f"c4_{i}"] = f"{HF}/allenai/c4/resolve/main/en/c4-train.{i:05d}-of-01024.json.gz"
+    SOURCES[f"c4_{i}"] = f"{HF}/allenai/c4/resolve/{C4_REV}/en/c4-train.{i:05d}-of-01024.json.gz"
 for i in range(2, 5):
-    SOURCES[f"py_{i}"] = f"{HF}/codeparrot/codeparrot-clean-train/resolve/main/file-{i:012d}.json.gz"
+    SOURCES[f"py_{i}"] = f"{HF}/codeparrot/codeparrot-clean-train/resolve/{PY_REV}/file-{i:012d}.json.gz"
 SOURCES["deb_index"] = f"{DEB}/dists/bookworm/main/binary-amd64/Packages.xz"
 
 # large packages with compiled code and binary data; nothing from the projects inside the Silesia corpus (Mozilla, OpenOffice, Samba)
@@ -90,7 +95,10 @@ def download(root):
     with ThreadPoolExecutor(3) as ex:
         list(ex.map(lambda n: curl(SOURCES[n], raw_path(root, n)), SOURCES))
     for n, u in SOURCES.items():
-        manifest(root, {n: {"url": u, "bytes": os.path.getsize(raw_path(root, n)), "sha256": sha256(raw_path(root, n))}})
+        digest = sha256(raw_path(root, n))
+        if digest != PINNED[n]:
+            sys.exit(f"{raw_path(root, n)}: SHA-256 {digest} differs from the recorded {PINNED[n]}")
+        manifest(root, {n: {"url": u, "bytes": os.path.getsize(raw_path(root, n)), "sha256": digest}})
     idx = deb_index(root)
     missing = [p for p in PACKAGES + VAL_PACKAGES if p not in idx]
     if missing:

@@ -1,0 +1,315 @@
+{
+ "downloads": {
+  "c4_1": {
+   "bytes": 318039285,
+   "sha256": "b945059cd1a343cabe311881b7840a6f0363f570e745a0eff0e687e266f6b55d",
+   "url": "https://huggingface.co/datasets/allenai/c4/resolve/main/en/c4-train.00001-of-01024.json.gz"
+  },
+  "c4_2": {
+   "bytes": 319748667,
+   "sha256": "2967dc7e587ced6ecb9ba617ad2d4c44901467969de5bf5b0f5a9e5b70555d75",
+   "url": "https://huggingface.co/datasets/allenai/c4/resolve/main/en/c4-train.00002-of-01024.json.gz"
+  },
+  "c4_3": {
+   "bytes": 318564193,
+   "sha256": "b79d9abef5741578929be0d59db9ca652a8276207ef18a944b7a5f11fef5beb6",
+   "url": "https://huggingface.co/datasets/allenai/c4/resolve/main/en/c4-train.00003-of-01024.json.gz"
+  },
+  "c4_4": {
+   "bytes": 318579884,
+   "sha256": "cd9f98eac2bc6062f55d9a36bd744cc924a78ea2fd998830e0034e4456f5d014",
+   "url": "https://huggingface.co/datasets/allenai/c4/resolve/main/en/c4-train.00004-of-01024.json.gz"
+  },
+  "deb:bind9-libs": {
+   "bytes": 1182056,
+   "sha256": "de791b89f1a542f82be7ee1f3f80a8c9bf55763ae9566b28f564d8ecb27a5c2b",
+   "url": "http://deb.debian.org/debian/pool/main/b/bind9/bind9-libs_9.18.49-1~deb12u1_amd64.deb"
+  },
+  "deb:binutils-x86-64-linux-gnu": {
+   "bytes": 2245848,
+   "sha256": "2d7ea8a570d768224d7f2424abbe6f373d2154865a1fa7f56c80d43ecf492521",
+   "url": "http://deb.debian.org/debian/pool/main/b/binutils/binutils-x86-64-linux-gnu_2.40-2_amd64.deb"
+  },
+  "deb:blender": {
+   "bytes": 22646204,
+   "sha256": "3e2551b9d1c2ce7a4501048538ac2669a30ebc95868dc6996c0ec0c7931239db",
+   "url": "http://deb.debian.org/debian/pool/main/b/blender/blender_3.4.1+dfsg-2+b1_amd64.deb"
+  },
+  "deb:blender-data": {
+   "bytes": 31389128,
+   "sha256": "5ceaf56a49ba3ded95c751d739aeec3d19e7fad76fba5cb70666986af9303b0e",
+   "url": "http://deb.debian.org/debian/pool/main/b/blender/blender-data_3.4.1+dfsg-2_all.deb"
+  },
+  "deb:clang-tools-15": {
+   "bytes": 7080876,
+   "sha256": "a456384fe3036d600775b4c27bfdf1329a81337ab4912e512cf6c3a7bd91ebd0",
+   "url": "http://deb.debian.org/debian/pool/main/l/llvm-toolchain-15/clang-tools-15_15.0.6-4+b1_amd64.deb"
+  },
+  "deb:cpp-12": {
+   "bytes": 9767788,
+   "sha256": "fedbb98e877adde83c983c6071537ea25ac52b277ac6e4637d85025949ca1454",
+   "url": "http://deb.debian.org/debian/pool/main/g/gcc-12/cpp-12_12.2.0-14+deb12u1_amd64.deb"
+  },
+  "deb:docker.io": {
+   "bytes": 36256664,
+   "sha256": "daf8ff8f7aa53e8533d38e386fcc2a11e8f3891210776fb78a84b98feb4eea0e",
+   "url": "http://deb.debian.org/debian/pool/main/d/docker.io/docker.io_20.10.24+dfsg1-1+deb12u1+b6_amd64.deb"
+  },
+  "deb:erlang-base": {
+   "bytes": 9697280,
+   "sha256": "71731cddaf081836028de905052c69135a4d288fa804fdae5982ea83bf5b8b61",
+   "url": "http://deb.debian.org/debian/pool/main/e/erlang/erlang-base_25.2.3+dfsg-1+deb12u4_amd64.deb"
+  },
+  "deb:fonts-dejavu-core": {
+   "bytes": 1067728,
+   "sha256": "8892669e51aab4dc56682c8e39d8ddb7d70fad83c369344e1e240bf3ca22bb76",
+   "url": "http://deb.debian.org/debian/pool/main/f/fonts-dejavu/fonts-dejavu-core_2.37-6_all.deb"
+  },
+  "deb:fonts-freefont-ttf": {
+   "bytes": 2552432,
+   "sha256": "4ca1c21ebc479198a3a5879d236c8317d6f7b2f1c403f7890e24c02eead05615",
+   "url": "http://deb.debian.org/debian/pool/main/f/fonts-freefont/fonts-freefont-ttf_20120503-10_all.deb"
+  },
+  "deb:fonts-liberation2": {
+   "bytes": 1479148,
+   "sha256": "35ffaa54f117e633e89a5da89af235a073b34dbe582726fbf6989568f7fd9bda",
+   "url": "http://deb.debian.org/debian/pool/main/f/fonts-liberation2/fonts-liberation2_2.1.5-1_all.deb"
+  },
+  "deb:fonts-noto-core": {
+   "bytes": 12192896,
+   "sha256": "58f4f0bb6720f919f92096b3508e1412a0f1544424ade6c5b5bf1eb694dd64ba",
+   "url": "http://deb.debian.org/debian/pool/main/f/fonts-noto/fonts-noto-core_20201225-1_all.deb"
+  },
+  "deb:g++-12": {
+   "bytes": 10694076,
+   "sha256": "68b182badae4ace7d472f1393c559d3532a95a2d70817498b10bb481d2627251",
+   "url": "http://deb.debian.org/debian/pool/main/g/gcc-12/g++-12_12.2.0-14+deb12u1_amd64.deb"
+  },
+  "deb:gcc-12": {
+   "bytes": 19268852,
+   "sha256": "b46f33cc2ec245e435e043807038cecf4b201ef004800e9dfc1455240360e49d",
+   "url": "http://deb.debian.org/debian/pool/main/g/gcc-12/gcc-12_12.2.0-14+deb12u1_amd64.deb"
+  },
+  "deb:gdb": {
+   "bytes": 3962052,
+   "sha256": "65e29803ae582f0094c0412eca8032f2a5a1188664c59e14c35b9528fc81a9a5",
+   "url": "http://deb.debian.org/debian/pool/main/g/gdb/gdb_13.1-3_amd64.deb"
+  },
+  "deb:ghc": {
+   "bytes": 72736048,
+   "sha256": "4de152f68646d51af93424e4a658f717965343f84e9dea79cdb47a72aa0ab57f",
+   "url": "http://deb.debian.org/debian/pool/main/g/ghc/ghc_9.0.2-4_amd64.deb"
+  },
+  "deb:gnuplot-nox": {
+   "bytes": 847740,
+   "sha256": "4ded1ae2a67682198ac73368bbbbf11a4a7b9f18e1324b32e7b15c0282d1e1f0",
+   "url": "http://deb.debian.org/debian/pool/main/g/gnuplot/gnuplot-nox_5.4.4+dfsg1-2+b2_amd64.deb"
+  },
+  "deb:golang-1.19-go": {
+   "bytes": 62705552,
+   "sha256": "545123039b6c79e75cf2d86528781a825424cf33ce9d3f4513d772d7144cd531",
+   "url": "http://deb.debian.org/debian/pool/main/g/golang-1.19/golang-1.19-go_1.19.8-2_amd64.deb"
+  },
+  "deb:inkscape": {
+   "bytes": 20647512,
+   "sha256": "5e767932868c0e6909400986d5df7dbad540c9716512c1449bb7b8c6e864a3a8",
+   "url": "http://deb.debian.org/debian/pool/main/i/inkscape/inkscape_1.2.2-2+b1_amd64.deb"
+  },
+  "deb:libavcodec59": {
+   "bytes": 5229272,
+   "sha256": "a1c6cfeefe7437ad3ff999d3dad39edb9cfd4d2068a944243fa4f313470b59b1",
+   "url": "http://deb.debian.org/debian/pool/main/f/ffmpeg/libavcodec59_5.1.9-0+deb12u1_amd64.deb"
+  },
+  "deb:libclang-cpp15": {
+   "bytes": 11562656,
+   "sha256": "1fd391c424c91b885280163727aa1b079db583f5e2ebdd350336a12de68f5448",
+   "url": "http://deb.debian.org/debian/pool/main/l/llvm-toolchain-15/libclang-cpp15_15.0.6-4+b1_amd64.deb"
+  },
+  "deb:libgl1-mesa-dri": {
+   "bytes": 7239704,
+   "sha256": "350e4263aaacd521f6f757951262b57c003930edaf0419508f2c5675317577fe",
+   "url": "http://deb.debian.org/debian/pool/main/m/mesa/libgl1-mesa-dri_22.3.6-1+deb12u2_amd64.deb"
+  },
+  "deb:libgtk-3-0": {
+   "bytes": 2846524,
+   "sha256": "0ff7375c98b5a8d6aafc6096b21d9f7bae4ecb581d31fce5d37be18f55b489a2",
+   "url": "http://deb.debian.org/debian/pool/main/g/gtk+3.0/libgtk-3-0_3.24.38-2~deb12u3_amd64.deb"
+  },
+  "deb:libicu72": {
+   "bytes": 9376124,
+   "sha256": "f7f6f99c6d7b025914df2447fc93e11d22c44c0c8bdd8b6f36691c9e7ddcef88",
+   "url": "http://deb.debian.org/debian/pool/main/i/icu/libicu72_72.1-3+deb12u1_amd64.deb"
+  },
+  "deb:libllvm15": {
+   "bytes": 23115156,
+   "sha256": "9f0751109ba89e65b1313a4f3e34a29977a0db6fa30ed475e2c6bd555fa9e866",
+   "url": "http://deb.debian.org/debian/pool/main/l/llvm-toolchain-15/libllvm15_15.0.6-4+b1_amd64.deb"
+  },
+  "deb:libnode108": {
+   "bytes": 10622596,
+   "sha256": "49c281c5fa259fa453a257e9cb0fcfb4385917ee21008ef1acbb5de2a9bb88a6",
+   "url": "http://deb.debian.org/debian/pool/main/n/nodejs/libnode108_18.20.4+dfsg-1~deb12u2_amd64.deb"
+  },
+  "deb:libopencv-core406": {
+   "bytes": 1086032,
+   "sha256": "69b3db57a5e9aa422808534a70016eda3a37b2b6a7c21630b7a013c67e9ff49f",
+   "url": "http://deb.debian.org/debian/pool/main/o/opencv/libopencv-core406_4.6.0+dfsg-12_amd64.deb"
+  },
+  "deb:libopencv-imgproc406": {
+   "bytes": 1345784,
+   "sha256": "3f18632b0dbd87cdee6e6c1be555b1505c41c689832636bad9e7ee9d9c7d54a9",
+   "url": "http://deb.debian.org/debian/pool/main/o/opencv/libopencv-imgproc406_4.6.0+dfsg-12_amd64.deb"
+  },
+  "deb:libpython3.11": {
+   "bytes": 1988456,
+   "sha256": "63845d53d5f64d2362cfb6007ec175ad1c6044cebe60a1885eff76d2ce637c35",
+   "url": "http://deb.debian.org/debian/pool/main/p/python3.11/libpython3.11_3.11.2-6+deb12u8_amd64.deb"
+  },
+  "deb:libqt5core5a": {
+   "bytes": 1809748,
+   "sha256": "47e82f69aa0724f33d0873294d66664ef13fe09c0bffb0a1d84f2ad3e2dab58e",
+   "url": "http://deb.debian.org/debian/pool/main/q/qtbase-opensource-src/libqt5core5a_5.15.8+dfsg-11+deb12u3_amd64.deb"
+  },
+  "deb:libqt5gui5": {
+   "bytes": 3407892,
+   "sha256": "b67011ee1822232564543d94f221584895fc03f536c4394d830ce7c8e0345f0c",
+   "url": "http://deb.debian.org/debian/pool/main/q/qtbase-opensource-src/libqt5gui5_5.15.8+dfsg-11+deb12u3_amd64.deb"
+  },
+  "deb:libqt5widgets5": {
+   "bytes": 2379376,
+   "sha256": "ea5d73c2935d0bd27d4da43572dabc95af9ffa0538bababd5eeb8f679e9eb335",
+   "url": "http://deb.debian.org/debian/pool/main/q/qtbase-opensource-src/libqt5widgets5_5.15.8+dfsg-11+deb12u3_amd64.deb"
+  },
+  "deb:libruby3.1": {
+   "bytes": 5400480,
+   "sha256": "5b14a1054f39de3945321637d0ded2b20bbbf1d31108e39d69bfbabe3622f274",
+   "url": "http://deb.debian.org/debian/pool/main/r/ruby3.1/libruby3.1_3.1.2-7+deb12u1_amd64.deb"
+  },
+  "deb:libstd-rust-1.63": {
+   "bytes": 18676676,
+   "sha256": "3970c02845cd407e2389623f138e2e96443702c46a789d394ec63b58a482448e",
+   "url": "http://deb.debian.org/debian/pool/main/r/rustc/libstd-rust-1.63_1.63.0+dfsg1-2_amd64.deb"
+  },
+  "deb:libvtk9.1": {
+   "bytes": 18425520,
+   "sha256": "72577bfadddcf1bd026ab8fbd8ab106cdcb8c7d377a74efee9f18caca772889f",
+   "url": "http://deb.debian.org/debian/pool/main/v/vtk9/libvtk9.1_9.1.0+really9.1.0+dfsg2-5+deb12u1_amd64.deb"
+  },
+  "deb:libwebkit2gtk-4.1-0": {
+   "bytes": 22635400,
+   "sha256": "bf0aab4b51cb8e6c5a605adb535e3fac0888a88357f79f3e72d4edf45f12c99e",
+   "url": "http://deb.debian.org/debian/pool/main/w/webkit2gtk/libwebkit2gtk-4.1-0_2.50.6-1~deb12u2_amd64.deb"
+  },
+  "deb:libx265-199": {
+   "bytes": 1150056,
+   "sha256": "9cd87d1b0c56f34f51bcbe8bdb55ebb45dd08ce6c0c6ff2dc77378bac3f64cc0",
+   "url": "http://deb.debian.org/debian/pool/main/x/x265/libx265-199_3.5-2+b1_amd64.deb"
+  },
+  "deb:locales-all": {
+   "bytes": 10653316,
+   "sha256": "1e04749059effed50132c7e47b988c98269e40d636f2fefc257592d14ea7bf25",
+   "url": "http://deb.debian.org/debian/pool/main/g/glibc/locales-all_2.36-9+deb12u14_amd64.deb"
+  },
+  "deb:mariadb-server-core": {
+   "bytes": 7291644,
+   "sha256": "46de441b75f8c10b6ca6c9f03335749b20b583f26737e51fecc9820b6bf24576",
+   "url": "http://deb.debian.org/debian/pool/main/m/mariadb/mariadb-server-core_10.11.18-0+deb12u1_amd64.deb"
+  },
+  "deb:nginx": {
+   "bytes": 529668,
+   "sha256": "4e7b52f8b31f26d77ffb5c427c41e36223e81b047242ecfa8dc1d7f939734885",
+   "url": "http://deb.debian.org/debian/pool/main/n/nginx/nginx_1.22.1-9+deb12u9_amd64.deb"
+  },
+  "deb:nginx-common": {
+   "bytes": 114812,
+   "sha256": "12b7b98e914da6d233c9e35cec0f59f06bceb727e4d1f1ce039215b074a7267d",
+   "url": "http://deb.debian.org/debian/pool/main/n/nginx/nginx-common_1.22.1-9+deb12u9_all.deb"
+  },
+  "deb:openjdk-17-jre-headless": {
+   "bytes": 43910724,
+   "sha256": "587784e0d7efa5256b2224c2f177850a2408485b19ab7e5cb206ceba6a6e9bd4",
+   "url": "http://deb.debian.org/debian/pool/main/o/openjdk-17/openjdk-17-jre-headless_17.0.19+10-1~deb12u2_amd64.deb"
+  },
+  "deb:perl-base": {
+   "bytes": 1607712,
+   "sha256": "8ec874926e211807cde71e1b0a2311d2534ab3539dffcb2c8553633f542efc1a",
+   "url": "http://deb.debian.org/debian/pool/main/p/perl/perl-base_5.36.0-7+deb12u3_amd64.deb"
+  },
+  "deb:php8.2-cli": {
+   "bytes": 1738412,
+   "sha256": "c1ba9256b8a508cba18a0960b4d944a7e772fc4188d2a0e1be4999994db0df03",
+   "url": "http://deb.debian.org/debian/pool/main/p/php8.2/php8.2-cli_8.2.32-1~deb12u1_amd64.deb"
+  },
+  "deb:postgresql-15": {
+   "bytes": 16909124,
+   "sha256": "6974c43ddec4f383d099e7d642cd59d0af83c2c90c0fb153a4179aa1bb4d73c1",
+   "url": "http://deb.debian.org/debian/pool/main/p/postgresql-15/postgresql-15_15.18-0+deb12u1_amd64.deb"
+  },
+  "deb:python3.11-minimal": {
+   "bytes": 2064968,
+   "sha256": "4aba533f7cc5e7b93b7ff24482840e96813f5bcde9cce028395b65a0d799ccee",
+   "url": "http://deb.debian.org/debian/pool/main/p/python3.11/python3.11-minimal_3.11.2-6+deb12u8_amd64.deb"
+  },
+  "deb:qemu-system-x86": {
+   "bytes": 9281168,
+   "sha256": "faf17e2cc7323acbb36bbd6329b61080e7ead0ebb92d33155f41b17d8db6fe15",
+   "url": "http://deb.debian.org/debian/pool/main/q/qemu/qemu-system-x86_7.2+dfsg-7+deb12u18+b3_amd64.deb"
+  },
+  "deb:r-base-core": {
+   "bytes": 25962164,
+   "sha256": "cfc8aafc639333d16d9019c7d498ced00fc3565b153682a9d9baa48b9eb96a38",
+   "url": "http://deb.debian.org/debian/pool/main/r/r-base/r-base-core_4.2.2.20221110-2_amd64.deb"
+  },
+  "deb:rustc": {
+   "bytes": 2612712,
+   "sha256": "26dd439266153e38d3e6fbe0fe2dbbb41f20994afa688faa71f38427348589ed",
+   "url": "http://deb.debian.org/debian/pool/main/r/rustc/rustc_1.63.0+dfsg1-2_amd64.deb"
+  },
+  "deb:texlive-binaries": {
+   "bytes": 10469000,
+   "sha256": "94f6a5ea7abecc4f7c54b6f1e442e81c67176cb4e4870b7368b4e0f66358d58a",
+   "url": "http://deb.debian.org/debian/pool/main/t/texlive-bin/texlive-binaries_2022.20220321.62855-5.1+deb12u2_amd64.deb"
+  },
+  "deb:valgrind": {
+   "bytes": 14266084,
+   "sha256": "324842f2308a1e42abf2d81ff5eb19a9475fc9db95647f4d9da71444eda4087f",
+   "url": "http://deb.debian.org/debian/pool/main/v/valgrind/valgrind_3.19.0-1_amd64.deb"
+  },
+  "deb_index": {
+   "bytes": 8790396,
+   "sha256": "9e0b5aabb2465b3d2e7a7fe27f9913846277833f7a2826e7767acccff5b588c5",
+   "url": "http://deb.debian.org/debian/dists/bookworm/main/binary-amd64/Packages.xz"
+  },
+  "enwik8": {
+   "bytes": 36445475,
+   "sha256": "547994d9980ebed1288380d652999f38a14fe291a6247c157c3d33d4932534bc",
+   "url": "http://mattmahoney.net/dc/enwik8.zip"
+  },
+  "enwik9": {
+   "bytes": 322592222,
+   "sha256": "99cdb5ac84392252d3f0912ccedd195bc95bd80cbef3b0cdf2eee4ad9a3b7a51",
+   "url": "http://mattmahoney.net/dc/enwik9.zip"
+  },
+  "py_2": {
+   "bytes": 247721570,
+   "sha256": "90a573501de640c3e0e6f1b3508306febc96faf6061bb33c67894c168a1879c6",
+   "url": "https://huggingface.co/datasets/codeparrot/codeparrot-clean-train/resolve/main/file-000000000002.json.gz"
+  },
+  "py_3": {
+   "bytes": 246893081,
+   "sha256": "ac36d12d37c1dc8ee8d3b8f0eae93966ae73482ef725615bb1a715802ddd4dd4",
+   "url": "https://huggingface.co/datasets/codeparrot/codeparrot-clean-train/resolve/main/file-000000000003.json.gz"
+  },
+  "py_4": {
+   "bytes": 247262322,
+   "sha256": "fae6b44a24c1c35f15053a19a6b2b2af5cc9fb8bdaf0da409068a2a1f333f28e",
+   "url": "https://huggingface.co/datasets/codeparrot/codeparrot-clean-train/resolve/main/file-000000000004.json.gz"
+  }
+ },
+ "mix_bytes": {
+  "binary": 800965453,
+  "python": 2200034958,
+  "web": 3000047150,
+  "wiki": 1980000000
+ }
+}
