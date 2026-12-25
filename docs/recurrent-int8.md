@@ -55,6 +55,31 @@ The models were trained on different data, so the table does not isolate the arc
 come from the licence headers that the training and validation files still share. The trainer's simulation gave 1.531 on
 all the validation files.
 
+## Full run: 8 GB
+
+One pass over the 8 GB (325,521 steps, about 34 h on the GTX 1060), learning rate 2e-3 with 1000 warmup steps and a
+cosine decay to 1e-4, with the penalties above. Same validation files, bits per byte with the integer engine:
+
+| base model | training data | enwik8 | Python | web | all |
+|---|---|---|---|---|---|
+| this model, pilot | 1 GB | 1.547 | 1.007 | 1.716 | 1.536 |
+| this model, full run | 8 GB | 1.266 | 0.795 | 1.443 | 1.262 |
+
+The full run scores 18 % fewer bits than the pilot. The model is the best one of the hourly scorings (step 323,122, a 6.0 MB
+file), so it was chosen on these files; in the trainer's simulation it scored 1.2615, against 1.2625 for the final step,
+so the choice makes little difference. The test files have not been scored. The note above on Python licence headers
+applies here too.
+
+### Speed
+
+Measured once on a 12-thread desktop CPU with the first 256 KB of `enwik8_val_0.txt`; both files decompressed to the
+original bytes.
+
+| blocks and threads | compressed bytes | compress | decompress |
+|---|---|---|---|
+| 1 | 42,620 | 5.8 KB/s | 5.7 KB/s |
+| 8 | 42,983 (+0.9 %) | 31.3 KB/s | 30.4 KB/s |
+
 ## Reproducing
 
     python -I bench/prepare_data_v2.py <data>/v2 download
