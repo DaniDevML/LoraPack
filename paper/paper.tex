@@ -32,11 +32,12 @@ Code: \url{https://github.com/DaniDevML/LoraPack}}}
 \begin{abstract}
 A neural lossless compressor can rely on a model that sender and receiver share in advance, but a particular file differs
 from the data that model was trained on. We ask when it pays to fit low-rank adapters (LoRA) to a file and send them,
-with their cost counted in the output, and compare this with learning the same adapters while coding. The shared model is
-a 1.3M-parameter byte-level network over 13 adaptive context predictors. On held-out text and code from its training
-sources, the output is about a fifth smaller than that of the best general-purpose compressor, and the gain comes from the
-shared model: adapters add little or nothing. On files unlike the training data, sent adapters save up to 41\% per file,
-and learning them online reaches about the same total without sending them. The advantage does not survive a per-file
+with their cost counted in the output, and compare this, at the same training budget, with learning the adapters while
+coding and with doing both. The shared model is a 1.3M-parameter byte-level network over 13 adaptive context predictors.
+On held-out text and code from its training sources, the output is about a fifth smaller than that of the best
+general-purpose compressor, and the gain comes from the shared model: adaptation adds about 1\% or less. On files unlike
+the training data adaptation pays, and which kind is smallest depends on the file: learning while coding on small files
+and on text, sending an adapter fitted with a rate term on large binary files. The advantage does not survive a per-file
 choice among general-purpose compressors on the classic corpora, does not extend to binary data, and on no test set
 repays the size of the shared model.
 \end{abstract}
@@ -66,7 +67,7 @@ equally clear: the parameters must be transmitted, so the relevant quantity is t
 
 We ask a narrow, empirical question: \textbf{given a shared base model, when does it pay to adapt it to one file, and should the adaptation be transmitted or learned while coding?} In minimum-description-length terms the first is a two-part code and the second a prequential code~\cite{rissanen,rissanen84,grunwald}. We answer it with low-rank adapters~\cite{lora} on a byte-level network that mixes 13 adaptive context predictors, using the same base model, coder, files and cost accounting for both (Figure~\ref{fig:overview}). All sizes count every byte the decoder needs for a file apart from the shared base model (Section~\ref{sec:modelcost}).
 
-\textbf{Findings.} (i) On data like the training data, the shared model, not per-file adaptation, accounts for the gain over general-purpose compressors (Section~\ref{sec:adapters}). (ii) Transmitted adapters pay on files the model fits badly, and online adaptation reaches the same total size there without transmitting them (Section~\ref{sec:onlineresults}). (iii) Against the best baseline of each file, and with the model charged, the advantage is confined to text in large volumes (Sections~\ref{sec:main} and~\ref{sec:modelcost}). The implementation is from scratch in Rust, and the protocol uses public data, a held-out test, a contamination check and round-trip verification of every output. None of the parts is new; Section~\ref{sec:related} says what is.
+\textbf{Findings.} (i) On data like the training data, the shared model, not per-file adaptation, accounts for the gain over general-purpose compressors (Section~\ref{sec:adapters}). (ii) Adaptation pays on files the model fits badly. At equal budgets, online adaptation is smaller on small files and on text-like files, a sent adapter on large binary files, and online adaptation started from a sent adapter gives the smallest total between 50 and 600\,KB (Section~\ref{sec:onlineresults}). (iii) Against the best baseline of each file, and with the model charged, the advantage is confined to text in large volumes (Sections~\ref{sec:main} and~\ref{sec:modelcost}). The implementation is from scratch in Rust, and the protocol uses public data, a held-out test, a contamination check and round-trip verification of every output. None of the parts is new; Section~\ref{sec:related} says what is.
 
 \begin{figure*}[!t]
 \centering
@@ -189,6 +190,12 @@ rank $\in\{1,2\}$, layers $\in\{$output only, all three$\}$ and 4, 5 or 6 bits (
 and batch 256; larger files rank 1 on all three layers (10 epochs, batch 256). The base-only candidate is always included, and the smallest
 result wins.
 
+\textbf{Rate-aware fit.} The main run fits the adapters to the payload alone and quantizes them afterwards. The mode
+comparison of Section~\ref{sec:onlineresults} also counts their cost during the fit: the cost of sending a weight $w$ is
+modelled as $2\ln(1+|w|/d)$ nats, with $d=1/(8\sqrt{d_\mathrm{in}})$, and after each Adam step every weight is moved
+towards zero by the step Adam would take against the slope of this cost divided by the file length, stopping at zero
+(a proximal step). A weight stays at zero unless the data gradient on it outweighs its cost.
+
 \subsection{Quantization and file format}
 Each adapter tensor is quantized symmetrically and uniformly with a per-tensor scale (stored as \tool{f32}). The quantized integers are
 entropy-coded with two adaptive order-0 models (one for the $A$-type and one for the $B$-type tensors). The encoder codes the payload using the
@@ -213,12 +220,17 @@ a fixed seeded initial value ($A$ random, $B=0$) and, after every $E$ coded byte
 transmitted besides the rank, layer mask, $E$ and learning rate (7 bytes). The decoder repeats the encoder's back-propagation, so this mode relies on the same
 exact arithmetic as the forward pass and is about 13 times slower than plain decoding (Section~\ref{sec:speed}).
 
+\textbf{Hybrid.} The two can be combined: a sent adapter is the starting value of online adaptation, at the cost of the
+adapter stream plus 5 bytes of settings. A component that the rate term sent as all zeros would never receive a gradient
+(each factor's gradient is proportional to the other), so its row of $A$ is given the online mode's initial values,
+which leaves the predictions unchanged until the first step.
+
 \subsection{Determinism}\label{sec:det}
 Decoding is correct only if the decoder computes the encoder's probabilities \emph{exactly}. We therefore fix the
 association order of every floating-point reduction (identical in the SSE2 and AVX2 paths), implement \tool{exp} from
 additions, multiplications, \tool{floor} and bit manipulation, use no fused multiply-add and no fast-math, decode
-single-threaded, and keep all predictor state in integers. The repository's continuous-integration workflow encodes three
-small files on x86-64 Linux, one each in base-only, transmitted-adapter and online mode, and decodes them on Windows
+single-threaded, and keep all predictor state in integers. The repository's continuous-integration workflow encodes four
+small files on x86-64 Linux, one each in base-only, transmitted-adapter, online and hybrid mode, and decodes them on Windows
 x86-64, macOS on Apple silicon, Linux aarch64 and a forced portable x86-64 path; all decodes succeeded. This is evidence,
 not a proof, for benchmark-size files.
 
@@ -329,6 +341,12 @@ The online configuration used for the headline results (rank 1, all three layers
 rate $10^{-3}$) was the best of three on one enwik8 validation piece, and was fixed before any test file was coded in that
 mode.
 
+The arms of the mode comparison (Section~\ref{sec:onlineresults}) were set on 21 validation files (1.09\,MB). For the
+rate term, weights of 0, 0.25, 1 and 4 gave 452{,}852, 429{,}101, 427{,}937 and 456{,}103 bytes for the sent adapter, so
+1 was taken; rounding the weights to 6 bits in the forward pass during the fit brought no gain and is not used. The
+totals of the arms on these files were 480{,}756 bytes for the base model alone, 427{,}495 two-part, 454{,}149 fixed
+online, 433{,}287 online search and 422{,}197 hybrid. The hybrid's grid was the last of several tried on these files.
+
 \subsection{Ablations}\label{sec:abl}
 Table~\ref{tab:abl} varies one factor of the $H=384$, 100k-step model. These were single runs measured on the validation split; the differences below
 about 0.5\% should not be over-read.
@@ -358,11 +376,11 @@ No adaptive predictors (network sees only the 12 previous bytes) & 2.274 \\
 \section{Results}
 
 \subsection{What per-file adapters add}\label{sec:adapters}
-Table~\ref{tab:adapters} separates the sources of the gain. On the three in-distribution suites the base model \emph{alone} is already 18.6\%, 22.2\% and 21.9\% smaller than the best baseline; the headline results measure the shared model and its predictors. Transmitted adapters save a further 0.32\% on the 1\,MB enwik8 pieces (four of five files chose them) and nothing on the 42 small web and Python files, where the search never chose them, because their cost (about 250--6{,}000 bytes, depending on the configuration) exceeds what they save on a few kilobytes of payload. The validation split showed the same (Section~\ref{sec:valsel}).
+Table~\ref{tab:adapters} separates the sources of the gain. On the three in-distribution suites the base model \emph{alone} is already 18.6\%, 22.2\% and 21.9\% smaller than the best baseline; the headline results measure the shared model and its predictors. Transmitted adapters save a further 0.32\% on the 1\,MB enwik8 pieces (four of five files chose them) and nothing on the 42 small web and Python files, where the search never chose them, because their cost (about 250--6{,}000 bytes, depending on the configuration) exceeds what they save on a few kilobytes of payload. The validation split showed the same (Section~\ref{sec:valsel}). Online adaptation finds a little more there (Section~\ref{sec:onlineresults}).
 
 \begin{table*}[!t]
 \centering
-\caption{Where the gain comes from. ``Base model vs.\ baseline'': the base model alone against the best single baseline of the suite (negative is smaller). Transmitted: files for which the search chose adapters, the total saving over the base model alone, and the saving on those files. Online: total saving of online adaptation over the base model (not run on the in-distribution suites). The large gains on the benchmark corpora are dominated by binary files, where the base model alone is poor (Table~\ref{tab:split}).}
+\caption{Where the gain comes from. ``Base model vs.\ baseline'': the base model alone against the best single baseline of the suite (negative is smaller). Transmitted: files for which the search chose adapters, the total saving over the base model alone, and the saving on those files. Online: total saving of online adaptation over the base model with the main run's fixed setting (the in-distribution suites are in Table~\ref{tab:modesuites}). The large gains on the benchmark corpora are dominated by binary files, where the base model alone is poor (Table~\ref{tab:split}).}
 \label{tab:adapters}
 \small
 \input{generated/tab_adapters.tex}
@@ -373,7 +391,7 @@ The base model alone is 6.4\% behind the best baseline there (PPMd) and 7.3\% ah
 \tool{plrabn12} ($-15.9\%$), \tool{dickens} ($-13.2\%$), \tool{bib} ($-7.3\%$). The largest gains are on text that differs most from Wikipedia, web pages and Python: literary and technical
 prose, a bibliography, a chemical database. On the 13 binary files all searches chose adapters, which reduce the total output by 25.9\% (26.5\% per file on average) relative to the base model with the escape of
 Section~\ref{sec:escape}; the result is still 20.4\% above the best single baseline. Adapters thus turn an unfamiliar-data failure into a usable result, but they do not close the gap to compressors that
-need no training. The reason is cost versus benefit: adapter size is roughly fixed (hundreds to a few thousand bytes), while the savings scale with file length and with how far the file is from
+need no training; a better fit narrows it (Section~\ref{sec:onlineresults}). The reason is cost versus benefit: adapter size is roughly fixed (hundreds to a few thousand bytes), while the savings scale with file length and with how far the file is from
 what the base model has seen.
 
 \begin{table*}[!t]
@@ -384,34 +402,85 @@ what the base model has seen.
 \input{generated/tab_split.tex}
 \end{table*}
 
-\subsection{Online adaptation versus transmitted adapters}\label{sec:onlineresults}
-Section~\ref{sec:online} describes the alternative of learning the adapter while coding. We ran it on the 36 distinct files of the three benchmark corpora (every file was decoded and compared; 0 failures).
-The headline column uses the configuration fixed on validation (Section~\ref{sec:valsel}). Three more configurations
-(learning rates $3\times10^{-4}$ and $3\times10^{-3}$, and an output-layer-only adapter) were evaluated \emph{on the test
-files}; the ``best of four'' column takes the per-file minimum over all four, so it is selected on test data and shown only
-to indicate how much a tuned setting could add. The online columns also take the minimum with the base-only candidate, as
-the encoder does.
+\subsection{Sent, online and hybrid adaptation}\label{sec:onlineresults}
+We compare the three ways of adapting on all 83 distinct test files at matched budgets: each arm gets 16 forward and
+backward passes over a file.
+\begin{itemize}
+\item \textbf{Two-part:} a rank-1 or rank-2 adapter on all three layers, fitted for 8 epochs with the rate term, at 4, 5
+or 6 bits.
+\item \textbf{Online, fixed:} the setting of the main run (rank 1, all layers, a step every 8 bytes, learning rate
+$10^{-3}$), one pass.
+\item \textbf{Online, search:} 16 settings (rank 1 or 2; all layers or the output layer; learning rate $3\times10^{-4}$,
+$10^{-3}$, $3\times10^{-3}$ or $10^{-2}$), one pass each; the 7 bytes of settings name the best.
+\item \textbf{Hybrid:} the rank-1 adapter of the two-part arm, continued online at one of the same four rates and a step
+every 8 or 32 bytes.
+\end{itemize}
+The three search arms fall back on the base model alone, as the encoder does, and fixed online only on raw storage. Every
+reported output was decoded and compared (0 failures).
+
+\textbf{In distribution} every kind of adaptation is worth about 1\% or less (Table~\ref{tab:modesuites}). Sending an
+adapter saves 0.1\% on enwik8 and is never chosen for a web or Python file. Online search saves 1.1\%, 0.7\% and 2.0\% on
+enwik8, web and Python and is smaller than the base model alone on all 47 files: adapting while coding finds a little
+that a sent adapter cannot repay.
+
+\textbf{On other data}, relative to the base model alone, the arms save 10--13\% on text-like files and 27--33\% on
+binary files. On the 23 text-like files online search is smallest (1.560 bits per byte, against 1.601 two-part) and is
+smaller than the two-part arm on 21 of them. On the 13 binary files the two-part arm is smallest (3.154, against 3.225
+hybrid and 3.285 online search) and is smaller than online search on 10. Leaving out \tool{x-ray} and
+\tool{kennedy.xls}, where the arms differ most, keeps that order (two-part 1.2\% below hybrid and 2.5\% below online
+search).
+
+\textbf{By file size} (Table~\ref{tab:modes}), online search is the smallest of all arms on 47 of the 48 files under
+50\,KB, the hybrid has the smallest total from 50 to 600\,KB, and the two-part arm above 600\,KB. The last is a matter
+of totals: per file, online search is still smallest on 12 of the 20 files above 600\,KB, but on a few binary files a
+sent adapter is much smaller (\tool{kennedy.xls} takes 57{,}101 bytes against 88{,}089). This is what the costs suggest.
+A sent adapter is paid for once in bytes and then applies to the whole file, fully trained. An online adapter costs
+nothing to send but codes the start of the file untrained and sees the data once. The first cost dominates on small
+files, the second on long unfamiliar ones; the hybrid pays the first to reduce the second.
+
+\textbf{Totals.} Over all 83 files the two-part arm gives 2.223 bits per byte, the hybrid 2.238, online search 2.255 and
+fixed online 2.309, against 2.878 for the base model alone. The two-part total is 2.2\% smaller than PPMd's (2.273) and
+1.9\% larger than the best baseline of each file (95\% interval $-5.4$ to $+8.3$\%). The main run's two-part pipeline,
+without the rate term and with its narrower search on large files, gave 2.337, 2.8\% larger than PPMd: the adapter fit
+and search were worth about 5\% of the total. Taking the smallest of two-part, online search and hybrid for each file
+would give 2.192, at three times the budget.
+
+Each arm was run with one seed. With the main run's settings, totals moved between seeds by up to 0.4\% on text-like
+files and 2.75\% on binary files (below). The 2.3\% between two-part and hybrid on binary files is within that; the gaps
+between two-part and online search, 4\% on binary and 2.6\% on text-like files, are outside it, but seeds were not
+repeated for these arms.
 
 \begin{table*}[!t]
 \centering
-\caption{Online adaptation versus transmitted adapters, total bytes over the distinct corpus files (data-type split as in Table~\ref{tab:split}). Seed 0, the main run (other seeds: Table~\ref{tab:seeds}). ``Base only'': base model with escape, capped at raw storage. $^{\dagger}$The smaller of transmitted and fixed online for each file. $^{*}$Selected on the test files.}
-\label{tab:online}
+\caption{Bits per byte by file size at matched training budgets (decimal KB; lower is better; bold marks the smallest of
+the five Lorapack columns). ``Best classical'' is the single general-purpose compressor with the smallest total on that
+row's files. ``In-distribution'': enwik8, web and Python test files.}
+\label{tab:modes}
 \small
-\input{generated/tab_online.tex}
+\input{generated/tab_fair_bins.tex}
 \end{table*}
 
-Table~\ref{tab:online} shows that online adaptation, which transmits only its 7 bytes of settings, matches transmitted adapters in total. On the 23 text-like files the fixed configuration reduces the total by 11.4\% relative to the
-base model alone, against 11.3\% for transmitted adapters; it was smaller than the base model alone on 23 of 23 files. On the 13 binary files the figures are
-27.2\% and 25.9\%. The differences in total, 0.2\% and 1.8\% in favour of online adaptation ($-$2.6\% on binary files for the test-selected best of four), are no evidence that either method is better: they are within the variation between seeds (Section~\ref{sec:seeds}). The binary figure depends on \tool{x-ray} and \tool{sao}, where online adaptation is 13.5\% and 6.3\% smaller at seed 0, and without these two files transmitted adapters are 2.9\% smaller. The two methods differ by file. Of the 13 text-like files under
-200\,KB, online adaptation is smaller than transmitted adapters on 12, all but \tool{trans}. These are the 4 on which the search chose no adapters (for example \tool{grammar.lsp}, 3.7\,KB: $-4.1\%$; \tool{fields.c}: $-4.8\%$) and 8 of the 9 on which it did (\tool{cp.html}: $-6.0\%$; \tool{progl}: $-6.8\%$); a likely reason is that it pays no description length. Transmitted adapters are better on
-files where the model is far off and a good adapter is worth its size (\tool{trans}: 41\% below the base model with transmitted adapters, 35\% with online adaptation; also \tool{geo} and \tool{obj1}). Taking the smaller of the two for each file saves 0.65\% on text and 3.7\% on binary files over transmitted adapters alone. The price of online adaptation is time: the decoder repeats the encoder's
-back-propagation (Section~\ref{sec:speed}). The ``either'' column picks one of the two for each file; we did not combine them within a file, for example by continuing to train transmitted adapters while coding, or by mixing two models as DZip does~\cite{dzip}.
+\begin{table*}[!t]
+\centering
+\caption{The same arms by test suite and data type, with the best single baseline of the row and the best baseline of
+each file (plus one byte to name it). Bits per byte; bold marks the smallest in the row.}
+\label{tab:modesuites}
+\small
+\input{generated/tab_fair_suites.tex}
+\end{table*}
 
-\textbf{Variance over seeds.}\label{sec:seeds} Both modes depend on a seed: the adapter search through the initialisation and the order of the training samples, online adaptation through the initialisation. We repeated both with two further seeds (seed 0 is the main run) on the 36 distinct benchmark-corpus files, and the search also on the five enwik8 pieces; the web and Python files never chose adapters and were not repeated. Table~\ref{tab:seeds} (Appendix~\ref{app:seeds}) gives the totals. Most of them are stable: the search varies by 0.40\% on the text-like files and 0.03\% on enwik8, online adaptation by 0.04\% on the text-like and 0.28\% on the binary files. The search on binary files varies more, 2.75\% in total, and single files much more than that: \tool{kennedy.xls} takes 81{,}518, 80{,}547 and 133{,}800 bytes at seeds 0, 1 and 2, and the first 1\,MiB of \tool{x-ray} 668{,}290, 574{,}739 and 629{,}752. Online adaptation varies by at most 3.33\% on any file.
-
-Seed 0 gives the search its largest total on both groups of corpus files, so the search figures of the main run are if anything pessimistic: on binary files the 20.4\% gap to \tool{xz} is 17.1\% and 19.6\% at seeds 1 and 2. It also gives online adaptation its smallest total on both groups, which favours online adaptation in Table~\ref{tab:online}. Averaged over the three seeds, online adaptation is 0.10\% larger than transmitted adapters on the text-like files (between $-0.17$\% and $+0.27$\% over all pairs of seeds) and 0.60\% smaller on the binary files (between $-1.82$\% and $+1.21$\%). Neither sign survives a change of seed: the two modes reach the same total to within this variation.
+\textbf{Variance over seeds.}\label{sec:seeds} With the main run's settings, the adapter search (through the
+initialisation and the order of the training samples) and online adaptation (through the initialisation) were repeated
+with two further seeds on the 36 distinct benchmark-corpus files, and the search also on the five enwik8 pieces; the web
+and Python files never chose adapters and were not repeated. Table~\ref{tab:seeds} (Appendix~\ref{app:seeds}) gives the
+totals. Most are stable: the search varies by 0.40\% on the text-like files and 0.03\% on enwik8, online adaptation by
+0.04\% on the text-like and 0.28\% on the binary files. The search on binary files varies more, 2.75\% in total, and
+single files much more than that: \tool{kennedy.xls} takes 81{,}518, 80{,}547 and 133{,}800 bytes at seeds 0, 1 and 2,
+and the first 1\,MiB of \tool{x-ray} 668{,}290, 574{,}739 and 629{,}752. Online adaptation varies by at most 3.33\% on
+any file.
 
 \subsection{Against general-purpose compressors}\label{sec:main}
+This section uses the main run, whose adapter search was fixed before any test file was coded.
 Table~\ref{tab:main} gives bits per byte of every compressor on every test suite (total compressed bytes $\times 8$ / total
 raw bytes; lower is better), and Figure~\ref{fig:ratio} the ratio to the best baseline file by file.
 
@@ -433,7 +502,7 @@ dictionary baselines show (zstd+D is 7--21\% below plain zstd-22 here), and they
 
 The totals mix two kinds of data, and the split in Table~\ref{tab:split} is the clearer description. On the 23 text-like files (literature, technical documents, source code, markup, a chemical database, a dictionary) Lorapack is 5.6\% smaller than the best single baseline (PPMd) and 5.1\% smaller than the best of each file (interval 2.6--8.2\%), and the smallest on 19; it loses on \tool{progl}, \tool{progp}, \tool{trans} (a terminal transcript) and \tool{xml}. On the 13 distinct binary files (executables, images, a spreadsheet, a database, a PDF, seismic and star-catalogue data) it is 20.4\% larger than the best single baseline (xz), 27.3\% larger than the best of each file and never the smallest; the model was trained on text and code only. The split by data type is a description, not a tested hypothesis. It is sensitive to single assignments: counting \tool{reymont} (a Polish novel inside a PDF) as text changes $-5.6$\% to $-3.4$\%.
 
-Pooled over all 83 distinct test files, Lorapack is 7.01\,MB against 6.82\,MB for PPMd, \textbf{2.8\% larger}, and 2.1--20.7\% smaller than the other seven baselines. A few large binary files dominate this total; the geometric mean of the per-file ratios to the best baseline is $-10.6$\%. Published results of PAQ-family compressors and cmix, which are far smaller than all of the above on these corpora, are in Table~\ref{tab:published} and Section~\ref{sec:published}.
+Pooled over all 83 distinct test files, Lorapack is 7.01\,MB against 6.82\,MB for PPMd, \textbf{2.8\% larger}, and 2.1--20.7\% smaller than the other seven baselines. The rate-aware two-part arm of Section~\ref{sec:onlineresults}, run later with settings fixed on validation, gives 6.67\,MB, 2.2\% smaller than PPMd. A few large binary files dominate this total; the geometric mean of the per-file ratios to the best baseline is $-10.6$\%. Published results of PAQ-family compressors and cmix, which are far smaller than all of the above on these corpora, are in Table~\ref{tab:published} and Section~\ref{sec:published}.
 
 \begin{table*}[!t]
 \centering
@@ -499,10 +568,18 @@ Timings were measured one process at a time on the machine of Section~\ref{sec:s
 \section{Discussion}
 
 \textbf{What the data support.} A small shared model that combines a neural mixer with adaptive history predictors compresses text and code from its training distribution 19--22\% better than the best of eight general-purpose baselines,
-including dictionaries trained on the same data and PPMd. On text from other sources it is about 5\% smaller than the best baseline of each file once adapters are used. It does not transfer to binary data, it does not repay its own size on any of the test sets, and the published results of PAQ-family compressors and cmix (Table~\ref{tab:published}) are much smaller than everything measured here on Calgary and Canterbury.
+including dictionaries trained on the same data and PPMd. On text from other sources it is 5--7\% smaller than the best baseline of each file once it adapts (5.1\% with the main run's sent adapters, 6.6\% with online search). It does not transfer to binary data, it does not repay its own size on any of the test sets, and the published results of PAQ-family compressors and cmix (Table~\ref{tab:published}) are much smaller than everything measured here on Calgary and Canterbury.
 
-\textbf{When adaptation pays.} In distribution the transmitted adapters are worth about 0.3\% on 1\,MB files and nothing on small ones; on text unlike the training data they are worth up to 41\% per file, and on binary data they take the output from poor to merely worse than the baselines.
-The effect is largest where the base model is least adequate: the adapters' size is fixed, their savings are not. Adapting online reaches the same total without transmitting them, does better on small text files, and costs decoding time instead of bytes. That the totals coincide is an empirical result for these files, settings and optimiser. Description-length theory does not predict it: the equal leading-order cost of two-part and prequential codes~\cite{rissanen84,grunwald} is a statement about many more samples than parameters, and for deep networks prequential codes have often been much shorter~\cite{blier}. An encoder can have both at no extra cost in bytes by treating the online mode as one more candidate.
+\textbf{When adaptation pays.} In distribution it is worth about 1\% or less; on text unlike the training data up to
+40\% per file, and on binary data it takes the output from poor to merely worse than the baselines. The effect is
+largest where the base model is least adequate. Whether to send or to learn the adapter is a trade between the bytes of
+the adapter and the bytes lost while an online adapter is still untrained: at equal budgets learning won on small files
+and on text, sending on large binary files, and the hybrid in between. Description-length theory does not settle this
+here. The equal leading-order cost of two-part and prequential codes~\cite{rissanen84,grunwald} is a statement about
+many more samples than parameters, and for deep networks prequential codes have often been much
+shorter~\cite{blier}; we find that a two-part code can be shorter when the file is far from the prior and long enough.
+An encoder can offer all the modes by treating each as a candidate, at the price of compression time, and online and
+hybrid outputs also cost decoding time.
 
 \textbf{Why the adaptive predictors matter so much.} Hiding them from the network raised the validation loss by 28\%. A plausible reading, which we did not test further, is that they supply what an MLP with a 12-byte window cannot see (long-range repeats, word-level
 context) at no side cost, and that the network learns mainly to weigh them. This also suggests why transmitted adapters add little in distribution: the file-specific structure is already captured by predictors that adapt to the file as it is coded.
@@ -530,16 +607,18 @@ not tuned (two test files, kennedy.xls and mozilla, were coded once to see that 
 comparison, the per-file-best comparison, the model charge and the intervals;
 \item the split of the benchmark files into text-like and binary, from the corpus documentation;
 \item binary files and the online mode in the repeated-seed runs;
-\item three of the four online configurations;
+\item the whole mode comparison of Section~\ref{sec:onlineresults} (rate term, online search, hybrid), whose settings were
+chosen on validation files but which was designed after the main run's test results were known;
 \item the follow-up networks of Appendix~\ref{app:variants}, which coded the same files again, including an integer escape
 added after a dry run on Canterbury.
 \end{itemize}
-\item \textbf{A simple adapter pipeline, with a search rule fixed on little data.} Adapters are fitted without a rate term
-or the escape mixture, quantized only afterwards, and both factors are transmitted in full; a rate- and
-quantization-aware fit, as in~\cite{rozendaal,lv}, would be expected to do better. The rule that sets which
-configurations are tried by file size rests on nine small validation files and one 1\,MB piece.
-\item \textbf{The mode comparison is incomplete.} Online adaptation was not run on the in-distribution suites, and the two
-modes were not combined within a file.
+\item \textbf{The adapter fit is simple and its search rules rest on little data.} The main run fits adapters without a
+rate term; the mode comparison adds one, chosen on 21 validation files. Neither fit uses the escape mixture, and both
+factors are transmitted in full. The main run's rule that sets which configurations are tried by file size rests on nine
+small validation files and one 1\,MB piece.
+\item \textbf{The mode comparison has one seed per arm} and matches training passes, not time: online and hybrid outputs
+decode about 13 times slower than two-part ones (measured at rank 1). Its grids are small, and it was not run on the GRU
+or integer networks.
 \item \textbf{Test data from the training sources.} The in-distribution suites are held-out parts of the training datasets,
 disjoint by file and byte range; they still share boilerplate with it, and near-duplicates below our 20\% threshold may
 remain.
@@ -551,12 +630,19 @@ decoded on one machine only.
 \end{enumerate}
 
 \section{Conclusion}
-For a shared neural model with context predictors, per-file low-rank adapters pay when the file is unlike the training data, and then learning them online does as well as sending them. On data like the training data the shared model does the work, and adapters add little or nothing. The advantage over general-purpose compressors is real for text in large volumes; it does not survive a per-file choice among those compressors on the classic corpora, does not extend to binary data, and does not reach the published results of PAQ8 and cmix. The next steps that would change these conclusions are a broader training mix, several training seeds of the base model, rate-aware adapter fitting with an online refinement as in DZip, and running the strongest compressors on the same files.
+For a shared neural model with context predictors, per-file adaptation pays when the file is unlike the training data.
+At equal budgets, learning the adapter while coding is smaller on small files and on text, sending a rate-fitted adapter
+is smaller on large binary files, and continuing a sent adapter online is best in between. On data like the training data
+the shared model does the work, and adaptation adds about 1\% or less. The advantage over general-purpose compressors is
+real for text in large volumes; it does not survive a per-file choice among those compressors on the classic corpora,
+does not extend to binary data, and does not reach the published results of PAQ8 and cmix. The next steps that would
+change these conclusions are a broader training mix, several training seeds of the base model, adaptation that changes
+more than a rank-1 or rank-2 correction, and running the strongest compressors on the same files.
 
 \section*{Reproducibility and Data Availability}
 Source code (GPL-3.0-or-later), the benchmark scripts and the raw per-file results are available at \url{https://github.com/DaniDevML/LoraPack} (\tool{src/}, \tool{tools/}, \tool{bench/}, \tool{bench/results/}). All data is public: \tool{bench/prepare\_data.py} downloads and
 splits it, \tool{examples/overlap.rs} and \tool{bench/drop\_near\_duplicates.py} apply the contamination filter, \tool{lorapack export-feats} and \tool{tools/gpu\_train.py} train the model, and \tool{bench/run\_all.sh}, \tool{bench/bench\_online.sh} and \tool{bench/make\_tables.py} run the test and
-build the tables; \tool{bench/seed\_study.py} repeats both adaptation modes with further seeds (online seeds need the crate's \tool{seed-study} feature), and \tool{bench/speed.sh} measures speed (logs in \tool{bench/results\_speed/}). The trained base model is published as a GitHub release (\tool{base-v1}, SHA-256 in \tool{bench/results/base\_sha256.txt}) under the Apache License 2.0 (the source code is GPL-3.0-or-later) and a continuous-integration workflow (\tool{.github/workflows/ci.yml}) runs the unit tests on four platforms and the cross-machine decoding test with that model.
+build the tables; \tool{bench/run\_fair.sh} and \tool{bench/study\_table.py} run and tabulate the mode comparison (results in \tool{bench/results\_fair/}); \tool{bench/seed\_study.py} repeats both adaptation modes of the main run with further seeds (online seeds need the crate's \tool{seed-study} feature), and \tool{bench/speed.sh} measures speed (logs in \tool{bench/results\_speed/}). The trained base model is published as a GitHub release (\tool{base-v1}, SHA-256 in \tool{bench/results/base\_sha256.txt}) under the Apache License 2.0 (the source code is GPL-3.0-or-later) and a continuous-integration workflow (\tool{.github/workflows/ci.yml}) runs the unit tests on four platforms and the cross-machine decoding test with that model.
 The GRU, int8 and integer recurrent models and the two zstd dictionaries are published in the release \tool{variants-v1} (SHA-256 in \tool{bench/variants\_sha256.txt}). The dataset revisions are pinned, every download is checked against a recorded SHA-256, and the hashes of the training files are in the repository. The adapter search splits and sums its gradients in a fixed order, so it gives the same bytes on any number of cores; the integration workflow repeats it on each platform and compares.
 The configuration is given in Appendix~\ref{app:config}.
 
@@ -655,6 +741,13 @@ The price is speed: decoding runs at 12.0\,KB/s on one core against 76\,KB/s, be
 
 \textbf{Integer recurrent base.} On the validation split the integer engine measures 1.262 bits per byte for this model (1.266 on enwik8, 1.443 on web text, 0.795 on Python), against 1.663 for the int8 MLP (both without the escape), 1.593 for the GRU and 1.741 for the MLP base. It saw 36 times more training data than the MLP base and has 4.4 times its parameters, so this is not a comparison of architectures, and the Python figure may be helped by licence headers that training and validation files share. It has no adapter search and is not part of Table~\ref{tab:variants}. As a single block it decodes 5.7\,KB/s on one core (one run on 256\,KB).
 
+On the test files, coded as single blocks with the integer engine (all 84 round trips succeeded), it gives 2.048 bits per
+byte over the 83 distinct files, against 2.878 for the MLP base, 2.337 and 2.223 for the MLP with adapters (main run and
+rate-aware two-part arm) and 2.273 for PPMd. By suite: enwik8 1.220, web 1.398, Python 0.796, Canterbury 1.123, Calgary
+without \tool{pic} 1.820, Silesia 2.694, where PPMd is still smaller (2.490). Its output is smaller than the MLP base's
+on all 83 files, than the MLP's with its best main-run adapter on 77, and than every general-purpose compressor tested
+on 70.
+
 \emph{Do adapters still help on a recurrent base?} Yes, where the file differs from the training data. With adapters on the output layer, the search chose an adapter for 39 of the 83 files and saved 1{,}263{,}093 bytes (14.6\% of the GRU's base-only output): Canterbury 2.546 to 1.370, Calgary 2.574 to 2.171, Silesia 3.658 to 3.203, enwik8 1.501 to 1.496, and none of the 42 web and Python files. To compare like with like, the MLP was also searched with output-layer adapters only: 28 files, 218{,}168 bytes (2.5\%), pooled 2.806. The GRU's output-layer adapters (pooled 2.459) recover most of what the MLP gets from adapters on all layers (2.337, 36 files, 1{,}625{,}844 bytes): the recurrent state gives a low-rank correction of the output layer more to work with.
 
 \textbf{Integer base.} The 12M-parameter integer network, trained for 9.2 hours on 223\,M byte positions (about one pass over the training split), is smaller than the MLP base on enwik8 (1.607 against 1.679 bits per byte, $-4.3$\%), web text (1.808 against 1.895) and Python (1.162 against 1.224), and about equal on the binary-heavy corpora (Canterbury 2.553 against 2.542, Calgary 2.614 against 2.591, Silesia 3.645 against 3.580), so the pooled total is 0.7\% larger than the MLP base's (2.898 against 2.878) and 24\% larger than that of the MLP with adapters (2.337). It stays behind the GRU on enwik8 (1.501). Quantization costs little: the exported integer model matched the training simulation to $10^{-4}$ bits per byte on a small model, and on the validation split the integer engine measured 1.663 bits per byte (without escape; 1.741 for the MLP). A checkpoint at 30\% of the training budget had been at 1.690 on enwik8; the further 0.08 bits per byte came from the remaining training together with the falling learning rate, which this experiment does not separate.
@@ -690,7 +783,7 @@ the integer network, with nine times the parameters, so the differences between 
 comparisons of architecture. The integer network has no adapter search, and its GPU path was measured on one card only.
 Each coded model is the
 last checkpoint of a fixed training budget, not selected on test results. The integer recurrent model saw 36 times more
-data and is compared here on the validation split only.
+data as the MLP base, so its test figures compare trained models, not architectures.
 
 \textbf{Code.} The trainers and engines of the follow-up experiments are in \tool{tools/gpu\_train\_gru.py}, \tool{src/gru.rs}, \tool{tools/qat\_train.py}, \tool{tools/fast\_gemm.py} and \tool{src/q8.rs}; their results are in \tool{bench/results\_gru/}, \tool{bench/results\_mlp\_output\_only/} and \tool{bench/results\_q8/}, the table is built by \tool{bench/make\_variant\_tables.py}, and the write-ups are \tool{docs/recurrent-base.md} and \tool{docs/int8-gpu.md}. The GPU encoder and decoder and the cross-device check were not kept on the main branch because the GPU gave no speed advantage on text; they are on the \tool{legacy} branch with instructions (\tool{LEGACY.md}). The integer recurrent model is in \tool{src/rec.rs}, its trainer in \tool{tools/train\_rec.py} and \tool{tools/cublas.py}, its training data is prepared by \tool{bench/prepare\_data\_v2.py}, and its write-up is \tool{docs/recurrent-int8.md}.
 
@@ -699,7 +792,7 @@ data and is compared here on the validation split only.
 \section{Totals over three seeds}\label{app:seeds}
 \begin{table*}[!h]
 \centering
-\caption{Total output in bytes over three seeds, for the adapter search (``transmitted'') and for online adaptation; each file counts with the base-only output if that is smaller. ``Spread'' is (max $-$ min)/mean of the totals; ``max file'' the largest spread of any single file.}
+\caption{Total output in bytes over three seeds with the main run's settings, for the adapter search (``transmitted'') and for online adaptation; each file counts with the base-only output if that is smaller. ``Spread'' is (max $-$ min)/mean of the totals; ``max file'' the largest spread of any single file.}
 \label{tab:seeds}
 \small
 \input{generated/tab_seeds.tex}
@@ -728,6 +821,7 @@ Base training & Adam, lr $3\times10^{-3}$ cosine to 5\%, batch 512, 100,000 step
 Adapter training & Adam, lr $5\times10^{-3}$ cosine; $<200$\,KB: batch 128, 15 epochs; $\ge200$\,KB: batch 256, 10 epochs \\
 Search ($<200$\,KB, 200--600\,KB) & rank \{1,2\} $\times$ layers \{output only, all three\} $\times$ bits \{4,5,6\}, plus base-only \\
 Search ($\ge600$\,KB) & rank 1 $\times$ all three layers $\times$ bits \{4,5,6\}, plus base-only \\
+Mode comparison & two-part: rank \{1,2\}, all layers, 8 epochs, bits \{4,5,6\}, rate weight 1; online: rank \{1,2\} $\times$ layers \{output only, all\} $\times$ lr \{$3\times10^{-4}$, $10^{-3}$, $3\times10^{-3}$, $10^{-2}$\}, a step every 8 bytes; hybrid: rank 1, all layers, lr as online, a step every \{8, 32\} bytes; batch 128 below 200{,}000 bytes, else 256 \\
 Coder & 64-bit range coder, frequency total $2^{22}$, minimum symbol frequency 1 \\
 \bottomrule
 \end{tabular}

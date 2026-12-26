@@ -1,6 +1,7 @@
 //! Data-parallel Adam training: full base training, and LoRA-only fine-tuning
 //! (the deliberate overfit on the file being compressed).
 
+use crate::codec::{dequantize, quantize};
 use crate::math::Rng;
 use crate::model::*;
 use crate::pred::{precompute, NP};
@@ -8,8 +9,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::Instant;
 
+/// Worker threads: one per core, or `LORAPACK_THREADS` (to run many compressions side by side). Results do not
+/// depend on it.
 pub fn num_threads() -> usize {
-    thread::available_parallelism().map_or(4, |n| n.get())
+    let set = std::env::var("LORAPACK_THREADS").ok().and_then(|v| v.parse().ok()).filter(|&n| n > 0);
+    set.unwrap_or_else(|| thread::available_parallelism().map_or(4, |n| n.get()))
 }
 
 /// Items per gradient chunk in the adapter search. A format-independent constant, but changing it changes which
@@ -85,6 +89,18 @@ impl Adam {
             self.m[i] = B1 * self.m[i] + (1.0 - B1) * g[i];
             self.v[i] = B2 * self.v[i] + (1.0 - B2) * g[i] * g[i];
             p[i] -= lr * (self.m[i] / c1) / ((self.v[i] / c2).sqrt() + 1e-8);
+        }
+    }
+}
+
+impl Adam {
+    /// Moves p[range] towards zero by the step the last Adam update would take against the gradient `slope(p[i])`
+    /// (same per-parameter scaling), stopping at zero.
+    pub fn shrink(&self, p: &mut [f32], range: std::ops::Range<usize>, lr: f32, slope: impl Fn(f32) -> f32) {
+        let c2 = 1.0 - self.b2t;
+        for i in range {
+            let cut = lr * slope(p[i]) / ((self.v[i] / c2).sqrt() + 1e-8);
+            p[i] = if p[i].abs() <= cut { 0.0 } else { p[i] - cut * p[i].signum() };
         }
     }
 }
@@ -246,6 +262,24 @@ pub struct TuneOpts {
     pub l1: f32,
     pub seed: u64,
     pub verbose: bool,
+    /// weight of the rate term (0 = fit the data only): the estimated cost of transmitting the adapter is added to
+    /// the code length being minimised; 1 weighs a bit of adapter like a bit of payload
+    pub rate: f32,
+    /// quantization-aware fit for this many bits (0 = off): in the second half of training the gradient is taken at
+    /// the quantized adapter and applied to the full-precision one
+    pub qat: u8,
+}
+
+/// The rate term, applied after the Adam step as a proximal (shrinking) step, which yields exact zeros. The cost
+/// of sending a weight w under the adaptive coder is modelled as 2 ln(1 + |w|/d) nats (zero is cheapest, large
+/// values grow slowly), with d = 1/(8 sqrt(inputs of the layer)), an eighth of the initial range of A. `scale` =
+/// weight of the term / number of bytes, because the data gradient is an average over bytes and the adapter is sent
+/// once. A weight stays at zero unless the data gradient on it exceeds the slope of its cost there.
+fn shrink_for_rate(adam: &Adam, p: &mut [f32], lora: &Lora, lr: f32, scale: f32) {
+    for (ti, &(off, len)) in lora.tensors().iter().enumerate() {
+        let d = 1.0 / (8.0 * (lora.dims[ti / 2].0 as f32).sqrt());
+        adam.shrink(p, off..off + len, lr, |w| scale * 2.0 / (d + w.abs()));
+    }
 }
 
 /// Overfit LoRA adapters (base frozen) to `data`. Returns the adapters (f32).
@@ -267,13 +301,18 @@ pub fn finetune(base: &Base, data: &[u8], o: &TuneOpts) -> Lora {
         }
         let mut eloss = 0f64;
         for b in idx.chunks(batch) {
-            let (mut g, l) = par_grad(base, Some(&lora), false, b, &docs, nt);
+            let quantized = (o.qat > 0 && 2 * step >= total).then(|| dequantize(base.cfg, &quantize(&lora, o.qat)));
+            let (mut g, l) = par_grad(base, Some(quantized.as_ref().unwrap_or(&lora)), false, b, &docs, nt);
             let inv = 1.0 / b.len() as f32;
             for (gv, &pv) in g.iter_mut().zip(&lora.p) {
                 *gv = *gv * inv + o.l1 * pv.signum() * (pv != 0.0) as i32 as f32;
             }
             let mut p = std::mem::take(&mut lora.p);
-            adam.step(&mut p, &g, cosine(step, total, o.lr));
+            let lr = cosine(step, total, o.lr);
+            adam.step(&mut p, &g, lr);
+            if o.rate > 0.0 {
+                shrink_for_rate(&adam, &mut p, &lora, lr, o.rate / data.len() as f32);
+            }
             lora.p = p;
             step += 1;
             eloss += l;

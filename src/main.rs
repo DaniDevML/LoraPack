@@ -15,6 +15,10 @@ const USAGE: &str = "usage:
   lorapack compress   <in> <out> --base base.ncb [--ranks 0,2,4 --masks 7 --qbits 4,6,8 --epochs 30 --batch 128 --lr 0.005 --l1 0 --seed 0 --online rank:mask:lr:every,...]
       --online adds candidates whose adapter is learned while coding (not transmitted), e.g. --online 1:7:0.003:4
       ranks: LoRA ranks to try (0 = base model only); masks: bitmask of adapted layers (1=W1, 2=W2, 4=Wo)
+      --hybrid rank:mask:lr:every,... adds candidates that send an adapter and keep adapting it while coding
+      --rate W adds the cost of sending the adapter to its fit (0 = off); --qat B makes the fit aware of B-bit quantization
+  lorapack study      <file> --base base.ncb [options of compress]
+      one TSV line: size of the best candidate of each kind (base, sent, online, hybrid), each decoded and compared
   lorapack decompress <in> <out> --base base.ncb
   the --base file selects the model family (detected from its header):
       MLP (NCB1, default)  the shared base of the paper, all of the above
@@ -317,6 +321,46 @@ fn run() -> Result<(), String> {
             };
             eprintln!("  all          {bpb:.4} bits/byte");
         }
+        "study" => {
+            let bpath = o.get("base").ok_or("--base required")?;
+            let file = pos.get(1).ok_or(USAGE)?;
+            let data = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
+            let base = Base::load(bpath)?;
+            let eo = EncOpts {
+                ranks: list(&o, "ranks", "0,1,2"),
+                masks: list(&o, "masks", "7").into_iter().map(|v| v as u8).collect(),
+                qbits: list(&o, "qbits", "4,5,6").into_iter().map(|v| v as u8).collect(),
+                epochs: get(&o, "epochs", 8),
+                batch: get(&o, "batch", 128),
+                lr: get(&o, "lr", 5e-3),
+                l1: get(&o, "l1", 0.0),
+                seed: get(&o, "seed", 0),
+                online: parse_online(o.get("online").map_or("", |s| s.as_str()))?,
+                hybrid: parse_online(o.get("hybrid").map_or("", |s| s.as_str()))?,
+                rate: get(&o, "rate", 0.0),
+                qat: get(&o, "qat", 0),
+                verbose: false,
+            };
+            let t0 = Instant::now();
+            let all = candidates(&base, &data, &eo);
+            let search = t0.elapsed().as_secs_f64();
+            // the first online configuration is also reported by itself (the one fixed in advance)
+            let fixed = all.iter().find(|c| c.arm == Arm::Online);
+            let best = |arm| all.iter().filter(move |c| c.arm == arm).min_by_key(|c| c.bytes.len());
+            let columns = [best(Arm::Base), best(Arm::Sent), fixed, best(Arm::Online), best(Arm::Hybrid)];
+            let mut row = format!("{file}\t{}", data.len());
+            let mut ok = true;
+            for c in &columns {
+                match c {
+                    Some(c) => {
+                        ok &= decompress(&base, &c.bytes).is_ok_and(|d| d == data);
+                        row += &format!("\t{}\t{}", c.bytes.len(), c.what.split(':').next().unwrap_or(""));
+                    }
+                    None => row += "\t\t",
+                }
+            }
+            println!("{row}\t{}\t{search:.1}\t{:.1}", if ok { "ok" } else { "FAIL" }, t0.elapsed().as_secs_f64());
+        }
         "compress" | "decompress" => {
             if pos.len() < 3 {
                 return Err(USAGE.into());
@@ -367,6 +411,9 @@ fn run() -> Result<(), String> {
                     l1: get(&o, "l1", 0.0),
                     seed: get(&o, "seed", 0),
                     online: parse_online(o.get("online").map_or("", |s| s.as_str()))?,
+                    hybrid: parse_online(o.get("hybrid").map_or("", |s| s.as_str()))?,
+                    rate: get(&o, "rate", 0.0),
+                    qat: get(&o, "qat", 0),
                     verbose: true,
                 };
                 let c = compress(&base, &input, &eo);

@@ -43,7 +43,7 @@ trained on the *same* training data, "zstd+D"), PPMd is 7-Zip 26.04 `-m0=PPMd -m
 **The last column is generous to Lorapack on the corpora.** It compares with one baseline per suite, while Lorapack keeps the best of up to 14
 candidates per file. Against the best of the eight baselines *for each file* (plus one byte to name it), Lorapack is 6.0% **larger** on Canterbury,
 2.6% larger on Calgary and 19.3% larger on Silesia; on enwik8, web and Python nothing changes. Over all 83 test files it is 2.8% larger than PPMd,
-even without counting the model. Charging the 5.27 MB model, it takes about 78–123 MB of data like the training data to repay it.
+even without counting the model (with the later rate-aware adapter fit, below, it is 2.2% smaller). Charging the 5.27 MB model, it takes about 78–123 MB of data like the training data to repay it.
 
 The benchmark corpora hide a split by data type. The model was trained on text and code only. The split was made *after* seeing the first results,
 so read it as a description, not a tested hypothesis (`pic` is identical to `ptt5` and counted once):
@@ -65,13 +65,14 @@ Full per-file numbers, including every baseline, are in [`bench/results/`](bench
   files: their size (about 250–6,000 bytes) is more than they save on a few KB of data.
 - **Out of distribution they matter.** On the 23 text-like benchmark files adapters were chosen for 19 and saved 0.3–41% per file (mean 10%).
   On binary data they cut the base model's output by 26% (the base model alone is poor there), which is still 20% above the best baseline.
-- **Adapters learned while coding match transmitted ones.** Letting encoder and decoder both train the adapter online (only 7 bytes of settings
-  transmitted) gives a total 0.2% smaller than transmitted adapters on the 23 text-like files and 1.8% smaller on the 13 binary files. That is no
-  evidence that either is better: without `x-ray` and `sao`, transmitted adapters are 2.9% smaller on binary files. It is smaller on 12 of the 13 text files
-  under 200 KB (all but `trans`), 9 of which did choose transmitted adapters, and costs decode time.
-- **Seeds.** Over three seeds the totals are stable on text (the search varies by 0.40% on the text-like corpus files and 0.03% on enwik8, online
-  adaptation by 0.04%), less so for the search on binary files (2.75% in total; `kennedy.xls` takes 80,547 to 133,800 bytes). Averaged over the
-  seeds, online adaptation is 0.10% larger than transmitted adapters on text and 0.60% smaller on binary files: the two are level.
+- **Sending, learning while coding, or both.** At matched training budgets (16 passes over a file for each), over all 83 test files: an adapter
+  fitted with a rate term and sent gives 2.223 bits per byte, a sent adapter that keeps adapting (`hybrid`) 2.238, the best of 16 online settings
+  2.255, the one fixed online setting 2.309, the base model alone 2.878 and PPMd 2.273. Which is smallest depends on the file: online under 50 KB
+  and on text-like files, the hybrid from 50 to 600 KB, the sent adapter on large binary files. In distribution every mode is worth about 1% or less.
+  One seed per mode. Tables: the paper, and `bench/results_fair/test.tsv` (`bench/run_fair.sh`, `bench/study_table.py`).
+- **Seeds.** With the first run's settings the totals over three seeds are stable on text (the search varies by 0.40% on the text-like corpus files
+  and 0.03% on enwik8, online adaptation by 0.04%), less so for the search on binary files (2.75% in total; `kennedy.xls` takes 80,547 to 133,800
+  bytes).
 - **The adaptive predictors do most of the work.** On the validation split, hiding them from the network raises the loss by 28%.
   Training on 10% of the data costs only 0.7% for the 384-unit model; width and training length matter more.
 - **The escape.** Mixing the network with an adaptive order-0 model (fixed-share Bayesian weights) keeps the worst case near the order-0 entropy;
@@ -85,8 +86,8 @@ Full per-file numbers, including every baseline, are in [`bench/results/`](bench
 - **Text and code only.** The model loses to every baseline on binary data.
 - **One training run.** One base model. Both adaptation modes were repeated with three seeds; the training was not.
 - **The test set was coded twice.** The first run (commit `c91c229`) led to the escape, a CRC-32, stronger baselines (zstd -22, PPMd), the
-  capped "base only" column and the online mode. Several choices were therefore made after seeing test results; the paper lists them
-  ("Choices made after seeing test results"), including that the online mode's per-file best-of-four is selected on the test files.
+  capped "base only" column and the online mode. Several choices were therefore made after seeing test results; the paper lists them under
+  Limitations, including the comparison of modes above (its settings were chosen on validation files).
 - **Some overlap with training remains** in the in-distribution suites (5–6% of 32-byte windows for enwik8 and Python, mostly boilerplate).
   Three test and seven validation Python files that shared more than 20% of their windows with training files were removed first. The benchmark
   corpora overlap by under 0.2%. See `bench/results/overlap_*.tsv`.
@@ -114,9 +115,11 @@ The accompanying paper discusses all of this in detail: [`paper/paper.pdf`](pape
   worst case on data the network does not know. Every file stores the CRC-32 of the original, checked on decode.
 - **Online adaptation (optional).** `--online rank:mask:lr:every` learns the adapter *while coding* instead of transmitting it; the decoder
   repeats the training (about 13x slower decoding).
+- **Rate term and hybrid (optional).** `--rate 1` counts the cost of the adapter while fitting it; `--hybrid rank:mask:lr:every` sends a fitted
+  adapter and keeps adapting it while coding.
 - **Determinism.** Encoder and decoder must compute identical floating-point results. The code uses fixed
   summation orders, its own `exp`, no fast-math, and no threading in the decoder. CI decodes files encoded on x86-64 Linux on Windows, macOS (arm64),
-  Linux aarch64 and a forced portable x86-64 path (`LORAPACK_NO_AVX2=1`), in all three modes.
+  Linux aarch64 and a forced portable x86-64 path (`LORAPACK_NO_AVX2=1`), in all four modes (base only, sent adapter, online, hybrid).
 - **GPU for training only.** `tools/gpu_train.py` (Numba/CUDA) trains the same model about 5× faster than the CPU
   trainer on a GTX 1060. Coding is deliberately CPU-only: bit-exact decoding needs fixed-order arithmetic, which GPU floating
   point does not guarantee, and one byte at a time a GPU is slower for a model this small. (The integer-only base model below does not have the first problem; its GPU coder is on the `legacy` branch.)
@@ -234,6 +237,7 @@ non-bit-reproducible, so a retrained model will differ slightly.
 | `bench/prepare_data.py` | Downloads the public datasets and builds the train / validation / test splits |
 | `bench/drop_near_duplicates.py` | Removes evaluation files that are near-duplicates of training data |
 | `bench/bench_online.sh` | Online-adaptation benchmark (first configuration fixed in advance; the rest is a test-selected grid) |
+| `bench/run_fair.sh`, `bench/study_table.py` | Two-part, online and hybrid at equal budgets (`lorapack study`), tabulated by file size |
 | `ci/`, `.github/workflows/ci.yml` | Unit tests on four platforms and the cross-machine decode test with the released model |
 | `bench/bench.sh`, `run_all.sh` | Benchmark against gzip, bzip2, xz, zstd (+dictionaries) and Brotli, with round-trip verification |
 | `bench/summarize.py`, `make_tables.py` | Aggregate the per-file TSVs; generate the paper's tables |

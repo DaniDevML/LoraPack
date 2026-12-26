@@ -14,4 +14,6 @@ done < ci-out/SHA256SUMS
 # The adapter search must give the same bytes on every machine, whatever its core count: repeat it and compare.
 "$bin" compress ci-out/adapters.input ci-out/adapters.again --base "$model" --ranks 1,2 --masks 4,7 --qbits 5 --epochs 3 --seed 0
 if cmp -s ci-out/adapters.ncz ci-out/adapters.again; then echo "OK   adapter search: same bytes"; else echo "FAIL adapter search: different bytes"; fail=1; fi
+"$bin" compress ci-out/hybrid.input ci-out/hybrid.again --base "$model" --ranks 1 --masks 7 --qbits 5 --epochs 3 --rate 1 --hybrid 1:7:0.001:8
+if cmp -s ci-out/hybrid.ncz ci-out/hybrid.again; then echo "OK   rate-aware fit and hybrid: same bytes"; else echo "FAIL hybrid: different bytes"; fail=1; fi
 exit $fail

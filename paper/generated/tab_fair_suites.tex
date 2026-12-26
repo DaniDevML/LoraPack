@@ -1,0 +1,19 @@
+\begin{tabular}{@{}lrrrrrrlr@{}}
+\toprule
+ & & & & \multicolumn{2}{c}{Online} & & \multicolumn{2}{c}{Best baseline} \\
+Files & N & Base & Two-part & fixed & search & Hybrid & single & per file \\
+\midrule
+enwik8 test & 5 & 1.679 & 1.678 & 1.665 & \textbf{1.661} & 1.664 & 2.062 (PPMd) & 2.062 \\
+C4 web text & 20 & 1.895 & 1.895 & 1.885 & \textbf{1.881} & 1.889 & 2.435 (zstd+D) & 2.435 \\
+Python & 22 & 1.224 & 1.224 & 1.212 & \textbf{1.199} & 1.214 & 1.567 (zstd+D) & 1.567 \\
+\midrule
+Canterbury & 11 & 2.542 & 1.278 & 1.349 & 1.310 & 1.263 & 1.397 (brotli) & \textbf{1.229} \\
+Calgary (no pic) & 13 & 2.591 & 2.202 & 2.240 & 2.174 & \textbf{2.139} & 2.208 (PPMd) & 2.154 \\
+Silesia (first 1 MiB) & 12 & 3.580 & 2.694 & 2.840 & 2.761 & 2.744 & 2.490 (PPMd) & \textbf{2.444} \\
+\midrule
+Text-like corpus files & 23 & 1.787 & 1.601 & 1.584 & \textbf{1.560} & 1.574 & 1.681 (PPMd) & 1.671 \\
+Binary corpus files & 13 & 4.671 & 3.154 & 3.400 & 3.285 & 3.225 & 2.876 (xz) & \textbf{2.721} \\
+\midrule
+All files & 83 & 2.878 & 2.223 & 2.309 & 2.255 & 2.238 & 2.273 (PPMd) & \textbf{2.182} \\
+\bottomrule
+\end{tabular}

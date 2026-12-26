@@ -8,6 +8,8 @@
 //!   mode 3: base-fingerprint u32 | len varint | rank u8 | layer-mask u8 | every u8 | lr f32 LE
 //!           payload; the LoRA is *not* transmitted: encoder and decoder both start from the same seeded
 //!           adapter and update it by Adam after every `every` coded bytes ("online adaptation")
+//!   mode 4: as mode 2 (with rank > 0) and, after the LoRA, every u8 | lr f32 LE; the transmitted adapter is the
+//!           starting point of online adaptation ("hybrid")
 //! The decoder recomputes the CRC-32 of its output and refuses a mismatch.
 
 use crate::model::*;
@@ -223,7 +225,11 @@ fn online_seed() -> u64 {
 
 impl Online {
     fn new(base: &Base, cfg: OnlineCfg) -> Online {
-        let lora = Lora::random(base.cfg, cfg.rank, cfg.mask, online_seed());
+        Online::from(Lora::random(base.cfg, cfg.rank, cfg.mask, online_seed()), cfg)
+    }
+
+    /// Start adapting from `lora` (the hybrid mode's transmitted adapter).
+    fn from(lora: Lora, cfg: OnlineCfg) -> Online {
         let n = lora.p.len();
         Online { lora, cfg, g: vec![0.0; n], m: vec![0.0; n], v: vec![0.0; n], pend: 0, b1t: 1.0, b2t: 1.0 }
     }
@@ -256,6 +262,8 @@ pub enum Adapt<'a> {
     /// transmitted adapters (already dequantized)
     Fixed(&'a Lora),
     Online(OnlineCfg),
+    /// online adaptation starting from a transmitted adapter (rank and mask are those of the adapter)
+    Hybrid(&'a Lora, OnlineCfg),
 }
 
 fn rank_of(a: &Adapt) -> usize {
@@ -263,7 +271,35 @@ fn rank_of(a: &Adapt) -> usize {
         Adapt::None => 1,
         Adapt::Fixed(l) => l.rank,
         Adapt::Online(c) => c.rank,
+        Adapt::Hybrid(l, _) => l.rank,
     }
+}
+
+fn online_of(base: &Base, a: &Adapt) -> Option<Online> {
+    match a {
+        Adapt::Online(c) => Some(Online::new(base, *c)),
+        Adapt::Hybrid(l, c) => Some(Online::from(revive(base, l), *c)),
+        _ => None,
+    }
+}
+
+/// The hybrid mode's starting point. A component whose row of A and column of B were both sent as zeros gets no gradient
+/// (each factor's gradient is proportional to the other), so it could never adapt: give its row of A the online mode's
+/// initial values. Its column of B is zero, so the predictions before the first update do not change.
+fn revive(base: &Base, sent: &Lora) -> Lora {
+    let mut l = sent.clone();
+    let init = Lora::random(base.cfg, l.rank, l.mask, online_seed());
+    for li in 0..3 {
+        let ((inp, out), r, (ao, bo)) = (l.dims[li], l.r[li], l.offs[li]);
+        for k in 0..r {
+            let row = ao + k * inp..ao + (k + 1) * inp;
+            let dead = l.p[row.clone()].iter().all(|&v| v == 0.0) && (0..out).all(|j| l.p[bo + j * r + k] == 0.0);
+            if dead {
+                l.p[row.clone()].copy_from_slice(&init.p[row]);
+            }
+        }
+    }
+    l
 }
 
 pub fn encode_stream(base: &Base, ad: Adapt, data: &[u8]) -> Vec<u8> {
@@ -273,7 +309,7 @@ pub fn encode_stream(base: &Base, ad: Adapt, data: &[u8]) -> Vec<u8> {
     let mut pr = Predictors::new(data.len());
     let (mut cum, mut mixed) = ([0u32; 257], [0u32; 257]);
     let mut esc = Escape::new();
-    let mut online = if let Adapt::Online(c) = &ad { Some(Online::new(base, *c)) } else { None };
+    let mut online = online_of(base, &ad);
     let fixed = if let Adapt::Fixed(l) = &ad { Some(*l) } else { None };
     let mut e = Encoder::new();
     for t in 0..data.len() {
@@ -300,7 +336,7 @@ pub fn decode_stream(base: &Base, ad: Adapt, payload: &[u8], n: usize) -> Vec<u8
     let mut pr = Predictors::new(n);
     let (mut cum, mut mixed) = ([0u32; 257], [0u32; 257]);
     let mut esc = Escape::new();
-    let mut online = if let Adapt::Online(c) = &ad { Some(Online::new(base, *c)) } else { None };
+    let mut online = online_of(base, &ad);
     let fixed = if let Adapt::Fixed(l) = &ad { Some(*l) } else { None };
     let mut out: Vec<u8> = Vec::with_capacity(n);
     let mut d = Decoder::new(payload);
@@ -386,48 +422,119 @@ pub struct EncOpts {
     pub seed: u64,
     /// online-adaptation candidates (adapters learned while coding, not transmitted)
     pub online: Vec<OnlineCfg>,
+    /// hybrid candidates: the transmitted adapter of that rank and mask, adapted further while coding
+    pub hybrid: Vec<OnlineCfg>,
+    /// rate term and quantization-aware bits of the adapter fit (see `TuneOpts`)
+    pub rate: f32,
+    pub qat: u8,
     pub verbose: bool,
 }
 
-pub fn compress(base: &Base, data: &[u8], o: &EncOpts) -> Vec<u8> {
-    let mut best: Vec<u8> = pack_raw(data);
-    let raw_len = best.len();
-    let mut consider = |cand: Vec<u8>, what: &str| {
+/// How a candidate output was made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arm {
+    Raw,
+    /// base model, no adapters
+    Base,
+    /// transmitted adapters
+    Sent,
+    Online,
+    /// transmitted adapter plus online adaptation
+    Hybrid,
+}
+
+pub struct Candidate {
+    pub arm: Arm,
+    pub what: String,
+    pub bytes: Vec<u8>,
+}
+
+fn pack_hybrid(base: &Base, data: &[u8], qz: &Quantized, l: &Lora, c: &OnlineCfg, payload: &[u8]) -> Vec<u8> {
+    // the header of mode 2 up to the end of the adapter, then the online parameters
+    let mut o = pack(base, data, Some((qz, l)), &[]);
+    o[3] = 4;
+    o.push(c.every);
+    o.extend_from_slice(&c.lr.to_le_bytes());
+    o.extend_from_slice(payload);
+    o
+}
+
+/// Every candidate output for `data`, raw storage first.
+pub fn candidates(base: &Base, data: &[u8], o: &EncOpts) -> Vec<Candidate> {
+    let mut all = Vec::new();
+    let mut add = |arm: Arm, what: String, bytes: Vec<u8>| {
         if o.verbose {
-            eprintln!("  candidate {what}: {} bytes", cand.len());
+            eprintln!("  candidate {what}: {} bytes", bytes.len());
         }
-        if cand.len() < best.len() {
-            best = cand;
-        }
+        all.push(Candidate { arm, what, bytes });
     };
-    if o.verbose {
-        eprintln!("  candidate raw: {raw_len} bytes");
-    }
+    let fit = |rank: usize, mask: u8| {
+        let t = TuneOpts {
+            rank,
+            mask,
+            epochs: o.epochs,
+            batch: o.batch,
+            lr: o.lr,
+            l1: o.l1,
+            seed: 1234 + rank as u64 + 1000 * o.seed,
+            verbose: o.verbose,
+            rate: o.rate,
+            qat: o.qat,
+        };
+        finetune(base, data, &t)
+    };
+    // the best transmitted adapter of each (rank, mask): the hybrid candidates start from it
+    let mut sent: Vec<(usize, u8, usize, Quantized, Lora)> = Vec::new();
+    add(Arm::Raw, "raw".into(), pack_raw(data));
     for &rank in &o.ranks {
         if rank == 0 {
             let p = encode_stream(base, Adapt::None, data);
-            consider(pack(base, data, None, &p), "base only");
+            add(Arm::Base, "base only".into(), pack(base, data, None, &p));
             continue;
         }
         for &mask in &o.masks {
-            let t = TuneOpts { rank, mask, epochs: o.epochs, batch: o.batch, lr: o.lr, l1: o.l1, seed: 1234 + rank as u64 + 1000 * o.seed, verbose: o.verbose };
-            let lora = finetune(base, data, &t);
+            let lora = fit(rank, mask);
+            let mut best: Option<(usize, Quantized, Lora)> = None;
             for &qb in &o.qbits {
                 let qz = quantize(&lora, qb);
                 let dq = dequantize(base.cfg, &qz); // the encoder must code with exactly what the decoder will see
                 let p = encode_stream(base, Adapt::Fixed(&dq), data);
                 let full = pack(base, data, Some((&qz, &dq)), &p);
                 let what = format!("rank {rank} mask {mask} q{qb}: adapters {} B + payload {} B", full.len() - p.len(), p.len());
-                consider(full, &what);
+                if best.as_ref().is_none_or(|b| full.len() < b.0) {
+                    best = Some((full.len(), qz, dq));
+                }
+                add(Arm::Sent, what, full);
+            }
+            if let Some((n, qz, dq)) = best {
+                sent.push((rank, mask, n, qz, dq));
             }
         }
     }
     for c in &o.online {
         let p = encode_stream(base, Adapt::Online(*c), data);
         let what = format!("online rank {} mask {} every {} lr {}", c.rank, c.mask, c.every, c.lr);
-        consider(pack_online(base, data, c, &p), &what);
+        add(Arm::Online, what, pack_online(base, data, c, &p));
     }
-    best
+    for c in &o.hybrid {
+        if !sent.iter().any(|s| s.0 == c.rank && s.1 == c.mask) {
+            let qb = o.qbits.last().copied().unwrap_or(6);
+            let qz = quantize(&fit(c.rank, c.mask), qb);
+            let dq = dequantize(base.cfg, &qz);
+            sent.push((c.rank, c.mask, usize::MAX, qz, dq));
+        }
+        let (_, _, _, qz, dq) = sent.iter().find(|s| s.0 == c.rank && s.1 == c.mask).unwrap();
+        let p = encode_stream(base, Adapt::Hybrid(dq, *c), data);
+        let what = format!("hybrid rank {} mask {} every {} lr {}", c.rank, c.mask, c.every, c.lr);
+        add(Arm::Hybrid, what, pack_hybrid(base, data, qz, dq, c, &p));
+    }
+    all
+}
+
+/// The smallest candidate (the earliest one on a tie).
+pub fn compress(base: &Base, data: &[u8], o: &EncOpts) -> Vec<u8> {
+    let best = candidates(base, data, o).into_iter().min_by_key(|c| c.bytes.len());
+    best.expect("raw storage is always a candidate").bytes
 }
 
 pub fn decompress(base: &Base, b: &[u8]) -> Result<Vec<u8>, String> {
@@ -438,7 +545,7 @@ pub fn decompress(base: &Base, b: &[u8]) -> Result<Vec<u8>, String> {
     let crc = u32::from_le_bytes(b[4..8].try_into().unwrap());
     let out = match mode {
         0 => b[8..].to_vec(),
-        2 | 3 => {
+        2..=4 => {
             let mut pos = 8;
             let fp = u32::from_le_bytes(b.get(pos..pos + 4).ok_or("truncated")?.try_into().unwrap());
             pos += 4;
@@ -458,6 +565,9 @@ pub fn decompress(base: &Base, b: &[u8]) -> Result<Vec<u8>, String> {
                 let qbits = *b.get(pos + 1).ok_or("truncated")?;
                 let mask = *b.get(pos + 2).ok_or("truncated")?;
                 pos += 3;
+                if rank > 64 {
+                    return Err("bad rank".into());
+                }
                 let lora = if rank > 0 {
                     if !(2..=8).contains(&qbits) {
                         return Err("bad qbits".into());
@@ -476,8 +586,18 @@ pub fn decompress(base: &Base, b: &[u8]) -> Result<Vec<u8>, String> {
                 } else {
                     None
                 };
-                let ad = lora.as_ref().map_or(Adapt::None, Adapt::Fixed);
-                decode_stream(base, ad, &b[pos..], n)
+                if mode == 4 {
+                    let h = b.get(pos..pos + 5).ok_or("truncated")?;
+                    let c = OnlineCfg { rank, mask, every: h[0], lr: f32::from_le_bytes(h[1..5].try_into().unwrap()) };
+                    let l = lora.as_ref().ok_or("hybrid file without an adapter")?;
+                    if c.every == 0 {
+                        return Err("bad online parameters".into());
+                    }
+                    decode_stream(base, Adapt::Hybrid(l, c), &b[pos + 5..], n)
+                } else {
+                    let ad = lora.as_ref().map_or(Adapt::None, Adapt::Fixed);
+                    decode_stream(base, ad, &b[pos..], n)
+                }
             }
         }
         1 => return Err("file uses the old format (version 1); recompress it".into()),
@@ -524,13 +644,24 @@ mod tests {
             l1: 0.0,
             seed: 0,
             online: vec![OnlineCfg { rank: 2, mask: 7, every: 4, lr: 3e-3 }],
+            hybrid: vec![OnlineCfg { rank: 2, mask: 4, every: 8, lr: 1e-3 }, OnlineCfg { rank: 3, mask: 7, every: 8, lr: 1e-3 }],
+            rate: 1.0,
+            qat: 0,
             verbose: false,
         };
+        // every candidate of every arm decodes to the input
+        let all = candidates(&base, &data, &o);
+        for arm in [Arm::Raw, Arm::Base, Arm::Sent, Arm::Online, Arm::Hybrid] {
+            assert!(all.iter().any(|c| c.arm == arm), "{arm:?}");
+        }
+        for c in &all {
+            assert_eq!(decompress(&base, &c.bytes).unwrap(), data, "{}", c.what);
+        }
         let c = compress(&base, &data, &o);
         assert!(c.len() < data.len());
         assert_eq!(decompress(&base, &c).unwrap(), data);
         // every individual path round-trips
-        let lora = finetune(&base, &data, &TuneOpts { rank: 3, mask: 5, epochs: 2, batch: 64, lr: 5e-3, l1: 0.0, seed: 1, verbose: false });
+        let lora = finetune(&base, &data, &TuneOpts { rank: 3, mask: 5, epochs: 2, batch: 64, lr: 5e-3, l1: 0.0, seed: 1, verbose: false, rate: 0.0, qat: 0 });
         for qb in [3u8, 6, 8] {
             let qz = quantize(&lora, qb);
             let dq = dequantize(cfg, &qz);
@@ -549,10 +680,36 @@ mod tests {
     }
 
     #[test]
+    fn rate_term_gives_a_cheaper_adapter() {
+        let base = small_base();
+        let data: Vec<u8> = b"the quick brown fox jumps over the lazy dog. ".repeat(20);
+        let cost = |rate, qat| {
+            let t = TuneOpts { rank: 2, mask: 7, epochs: 8, batch: 64, lr: 5e-3, l1: 0.0, seed: 1, verbose: false, rate, qat };
+            let qz = quantize(&finetune(&base, &data, &t), 6);
+            encode_lora(&qz, &dequantize(base.cfg, &qz)).len()
+        };
+        assert!(cost(8.0, 0) < cost(0.0, 0));
+        assert!(cost(8.0, 6) < cost(0.0, 6));
+    }
+
+    /// An adapter sent as all zeros (what the rate term does when it does not pay off) must still adapt afterwards.
+    #[test]
+    fn hybrid_adapts_from_a_zero_adapter() {
+        let base = small_base();
+        let data: Vec<u8> = b"the quick brown fox jumps over the lazy dog. ".repeat(60);
+        let zero = Lora::zeros(base.cfg, 2, 7);
+        let c = OnlineCfg { rank: 2, mask: 7, every: 4, lr: 1e-2 };
+        let fixed = encode_stream(&base, Adapt::Fixed(&zero), &data);
+        let adapting = encode_stream(&base, Adapt::Hybrid(&zero, c), &data);
+        assert!(adapting.len() < fixed.len(), "hybrid {} bytes, frozen {}", adapting.len(), fixed.len());
+        assert_eq!(decode_stream(&base, Adapt::Hybrid(&zero, c), &adapting, data.len()), data);
+    }
+
+    #[test]
     fn checksum_detects_corruption() {
         let base = small_base();
         let data: Vec<u8> = b"the quick brown fox jumps over the lazy dog. ".repeat(40);
-        let o = EncOpts { ranks: vec![0], masks: vec![], qbits: vec![], epochs: 1, batch: 64, lr: 5e-3, l1: 0.0, seed: 0, online: vec![], verbose: false };
+        let o = EncOpts { ranks: vec![0], masks: vec![], qbits: vec![], epochs: 1, batch: 64, lr: 5e-3, l1: 0.0, seed: 0, online: vec![], hybrid: vec![], rate: 0.0, qat: 0, verbose: false };
         let mut c = compress(&base, &data, &o);
         assert_eq!(decompress(&base, &c).unwrap(), data);
         c[4] ^= 1; // stored CRC no longer matches the (correctly decoded) data
