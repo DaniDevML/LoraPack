@@ -84,7 +84,8 @@ Full per-file numbers, including every baseline, are in [`bench/results/`](bench
   The zstd dictionary (2.17 MB, trained on the same data) is the closest comparison and is still smaller than the model.
 - **Not state of the art.** PAQ-family compressors and cmix were not run here (published figures above are much smaller).
 - **Text and code only.** The model loses to every baseline on binary data.
-- **One training run.** One base model. Both adaptation modes were repeated with three seeds; the training was not.
+- **Few training runs.** The MLP, GRU and int8 base models were trained with three seeds and scored without adapters (the MLP's total moved by 0.14%);
+  every adapter result uses one base model. Adaptation was also repeated with three seeds.
 - **The test set was coded twice.** The first run (commit `c91c229`) led to the escape, a CRC-32, stronger baselines (zstd -22, PPMd), the
   capped "base only" column and the online mode. Several choices were therefore made after seeing test results; the paper lists them under
   Limitations, including the comparison of modes above (its settings were chosen on validation files).
@@ -135,7 +136,9 @@ The base network can be replaced; the `--base` file's header selects the model f
 | int8 MLP (`src/q8.rs`) | 12.2 M | 1.607 | 1.808 | 1.162 | 2.898 | 24.7 KB/s (140 on 12 threads, 256 blocks) | integer-only, bit-exact CPU/GPU; no adapters |
 | integer recurrent (`src/rec.rs`) | 5.8 M | **1.220** | **1.398** | **0.796** | **2.048** | 5.7 KB/s (30 on 8 threads, 8 blocks) | integer-only; no adapters; trained on 8 GB, the others on far less |
 
-Bits per byte, base model alone. Details, the adapter question and the training commands: [`docs/recurrent-base.md`](docs/recurrent-base.md), [`docs/int8-gpu.md`](docs/int8-gpu.md), [`docs/recurrent-int8.md`](docs/recurrent-int8.md); the paper has them in Section V-J.
+Bits per byte, base model alone, training seed 42. Over seeds 42–44 (`bench/run_seeds.sh`, `bench/score_seeds.sh`, `bench/seed_table.py`; rows in
+`bench/results_seeds/`) the totals over all 83 files are 2.878 ± 0.002 (MLP), 2.874 ± 0.007 (GRU) and 2.914 ± 0.015 (int8); against the MLP of the same seed
+the GRU is 10.3–10.6% smaller on enwik8 and 7.3–10.0% larger on Python, and the int8 model 3.1–4.3% smaller on enwik8. Details, the adapter question and the training commands: [`docs/recurrent-base.md`](docs/recurrent-base.md), [`docs/int8-gpu.md`](docs/int8-gpu.md), [`docs/recurrent-int8.md`](docs/recurrent-int8.md); the paper has them in Appendix A.
 The int8 model can be coded on a GPU and read on a CPU (or the reverse) byte for byte, but the GPU was not faster on a GTX 1060, so that code lives on the **`legacy`** branch together with instructions to
 run, change and extend it (`LEGACY.md`). The trained GRU, int8 and integer recurrent models are in the [`variants-v1` release](https://github.com/DaniDevML/LoraPack/releases/tag/variants-v1); the trainers are `tools/gpu_train_gru.py`, `tools/qat_train.py` and `tools/train_rec.py`.
 
@@ -233,6 +236,7 @@ non-bit-reproducible, so a retrained model will differ slightly.
 | `bench/q8_run.py`, `compare_models.py`, `make_variant_tables.py` | Benchmark the int8 model; compare result sets; the paper's table of base models |
 | `bench/results_gru/`, `results_mlp_output_only/`, `results_q8/` | Raw per-file results of the base-model experiments |
 | `docs/` | Write-ups of the GRU and int8 experiments |
+| `bench/run_seeds.sh`, `score_seeds.sh`, `seed_table.py` | Further training seeds of the base models: train (restartable), score, tabulate |
 | `examples/overlap.rs` | Contamination check: share of each evaluation file's 32-byte windows found in the training data |
 | `bench/prepare_data.py` | Downloads the public datasets and builds the train / validation / test splits |
 | `bench/drop_near_duplicates.py` | Removes evaluation files that are near-duplicates of training data |

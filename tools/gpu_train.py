@@ -13,7 +13,7 @@ the CPU for a model this small. The trained weights are saved in the same NCB2 f
 Requires numpy, numba and a CUDA toolkit. The model, initialisation, loss, Adam settings and cosine schedule
 mirror src/model.rs and src/train.rs.
 """
-import argparse, math, queue, struct, threading, time
+import argparse, math, os, queue, struct, threading, time
 import numpy as np
 from numba import cuda, float32, int32
 
@@ -325,6 +325,18 @@ class Net:
             f.write(b"NCB2" + struct.pack("<III", self.k, self.d, self.h))
             f.write(self.P.copy_to_host().astype("<f4").tobytes())
 
+    # full training state, so that a run can be stopped (the PC shut down) and continued
+    def save_state(self, path, step):
+        tmp = path + ".tmp.npz"
+        np.savez(tmp, p=self.P.copy_to_host(), m=self.M1.copy_to_host(), v=self.V1.copy_to_host(), t=self.t, step=step)
+        os.replace(tmp, path)
+
+    def load_state(self, path):
+        with np.load(path) as z:
+            self.P.copy_to_device(z["p"]); self.M1.copy_to_device(z["m"]); self.V1.copy_to_device(z["v"])
+            self.t = int(z["t"])
+            return int(z["step"])
+
 
 class Corpus:
     def __init__(self, prefix, k, nopred=False):
@@ -424,6 +436,7 @@ def main():
     ap.add_argument("--gradcheck", action="store_true")
     ap.add_argument("--no-pred", action="store_true", help="ablation: hide the adaptive predictors from the network")
     ap.add_argument("--frac", type=float, default=1.0, help="ablation: train on a random fraction of the training documents")
+    ap.add_argument("--ckpt-every", type=float, default=300.0, help="seconds between checkpoints (<out>.ckpt.npz); an existing one is resumed")
     a = ap.parse_args()
     t0 = time.time()
     tr = Corpus(a.train, a.k, a.no_pred)
@@ -437,6 +450,10 @@ def main():
         return
 
     q = queue.Queue(maxsize=8)
+    ckpt = a.out + ".ckpt.npz"
+    step0 = net.load_state(ckpt) if os.path.exists(ckpt) else 0
+    if step0:
+        print(f"resumed at step {step0}", flush=True)
 
     allowed = None
     if a.frac < 1.0:  # positions of a random subset of whole documents
@@ -447,27 +464,34 @@ def main():
         print(f"training on {keep.sum()} of {len(keep)} documents, {len(allowed):,} bytes", flush=True)
 
     def producer():
-        r = np.random.default_rng(a.seed + 1)
-        for _ in range(a.steps):
+        r = np.random.default_rng(a.seed + 1 + step0)
+        for _ in range(step0, a.steps):
             idx = np.sort(r.integers(0, tr.n, a.batch)) if allowed is None else np.sort(allowed[r.integers(0, len(allowed), a.batch)])
             q.put(tr.batch(idx))
 
     threading.Thread(target=producer, daemon=True).start()
     t0 = time.time()
     acc = 0.0
-    for step in range(a.steps):
+    last_ckpt = time.time()
+    n_acc = 0
+    for step in range(step0, a.steps):
         tok, tg = q.get()
         lr = a.lr * (0.05 + 0.95 * 0.5 * (1 + math.cos(math.pi * step / a.steps)))
         net.step(cuda.to_device(tok), cuda.to_device(tg), lr)
+        n_acc += 1
+        if time.time() - last_ckpt > a.ckpt_every and step + 1 != a.steps:
+            net.save_state(ckpt, step + 1)
+            last_ckpt = time.time()
         if (step + 1) % 100 == 0 or step + 1 == a.steps:
             ls = float(net.loss.copy_to_host()[0])
             net.loss.copy_to_device(np.zeros(1, np.float32))
-            n = 100 if (step + 1) % 100 == 0 else (step + 1) % 100
+            n, n_acc = n_acc, 0
             print(f"step {step + 1:>6}/{a.steps}  {ls / (n * a.batch) / math.log(2):.3f} bits/byte  {time.time() - t0:.0f}s", flush=True)
         if va and a.eval_every and (step + 1) % a.eval_every == 0 and step + 1 != a.steps:
             print(f"  validation {evaluate(net, va):.4f} bits/byte after {step + 1} steps", flush=True)
             net.save(a.out)
     net.save(a.out)
+    net.save_state(ckpt, a.steps)
     if va:
         print(f"final validation {evaluate(net, va):.4f} bits/byte", flush=True)
     print("saved", a.out)

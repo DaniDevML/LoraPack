@@ -594,8 +594,10 @@ machines is harder to guarantee for a large floating-point network. It is the na
 %% ------------------------------------------------------------------
 \section{Limitations and Threats to Validity}\label{sec:limits}
 \begin{enumerate}
-\item \textbf{One training run.} The base model was trained once per configuration; differences of 1\% or less in
-Tables~\ref{tab:val} and~\ref{tab:abl} are within what a different training seed could change. The seeds of
+\item \textbf{Few training runs.} The MLP, GRU and int8 bases were trained with three seeds and scored without adapters
+(Appendix~\ref{app:variants}); the MLP's total over the 83 files moved by 0.14\% and no suite by more than 0.6\%. The
+other configurations of Tables~\ref{tab:val} and~\ref{tab:abl} and the integer recurrent model were trained once, and
+all adapter results use one base model. The seeds of
 Section~\ref{sec:onlineresults} vary the adaptation only, and the intervals of Table~\ref{tab:fair} the choice of files.
 \item \textbf{The test files are not untouched.} They were coded twice. A first complete run (repository commit
 \tool{c91c229}) used the same model with a coder that had no escape and no CRC-32, and weaker baselines. Decided after
@@ -636,13 +638,13 @@ is smaller on large binary files, and continuing a sent adapter online is best i
 the shared model does the work, and adaptation adds about 1\% or less. The advantage over general-purpose compressors is
 real for text in large volumes; it does not survive a per-file choice among those compressors on the classic corpora,
 does not extend to binary data, and does not reach the published results of PAQ8 and cmix. The next steps that would
-change these conclusions are a broader training mix, several training seeds of the base model, adaptation that changes
+change these conclusions are a broader training mix, adaptation that changes
 more than a rank-1 or rank-2 correction, and running the strongest compressors on the same files.
 
 \section*{Reproducibility and Data Availability}
 Source code (GPL-3.0-or-later), the benchmark scripts and the raw per-file results are available at \url{https://github.com/DaniDevML/LoraPack} (\tool{src/}, \tool{tools/}, \tool{bench/}, \tool{bench/results/}). All data is public: \tool{bench/prepare\_data.py} downloads and
 splits it, \tool{examples/overlap.rs} and \tool{bench/drop\_near\_duplicates.py} apply the contamination filter, \tool{lorapack export-feats} and \tool{tools/gpu\_train.py} train the model, and \tool{bench/run\_all.sh}, \tool{bench/bench\_online.sh} and \tool{bench/make\_tables.py} run the test and
-build the tables; \tool{bench/run\_fair.sh} and \tool{bench/study\_table.py} run and tabulate the mode comparison (results in \tool{bench/results\_fair/}); \tool{bench/seed\_study.py} repeats both adaptation modes of the main run with further seeds (online seeds need the crate's \tool{seed-study} feature), and \tool{bench/speed.sh} measures speed (logs in \tool{bench/results\_speed/}). The trained base model is published as a GitHub release (\tool{base-v1}, SHA-256 in \tool{bench/results/base\_sha256.txt}) under the Apache License 2.0 (the source code is GPL-3.0-or-later) and a continuous-integration workflow (\tool{.github/workflows/ci.yml}) runs the unit tests on four platforms and the cross-machine decoding test with that model.
+build the tables; \tool{bench/run\_fair.sh} and \tool{bench/study\_table.py} run and tabulate the mode comparison (results in \tool{bench/results\_fair/}); \tool{bench/seed\_study.py} repeats both adaptation modes of the main run with further seeds (online seeds need the crate's \tool{seed-study} feature), \tool{bench/run\_seeds.sh}, \tool{bench/score\_seeds.sh} and \tool{bench/seed\_table.py} train, score and tabulate further training seeds of the base models (results and model hashes in \tool{bench/results\_seeds/}; those six models are not published), and \tool{bench/speed.sh} measures speed (logs in \tool{bench/results\_speed/}). The trained base model is published as a GitHub release (\tool{base-v1}, SHA-256 in \tool{bench/results/base\_sha256.txt}) under the Apache License 2.0 (the source code is GPL-3.0-or-later) and a continuous-integration workflow (\tool{.github/workflows/ci.yml}) runs the unit tests on four platforms and the cross-machine decoding test with that model.
 The GRU, int8 and integer recurrent models and the two zstd dictionaries are published in the release \tool{variants-v1} (SHA-256 in \tool{bench/variants\_sha256.txt}). The dataset revisions are pinned, every download is checked against a recorded SHA-256, and the hashes of the training files are in the repository. The adapter search splits and sums its gradients in a fixed order, so it gives the same bytes on any number of cores; the integration workflow repeats it on each platform and compares.
 The configuration is given in Appendix~\ref{app:config}.
 
@@ -737,7 +739,7 @@ Table~\ref{tab:variants} repeats the test run with the first two variants of Sec
 \end{table*}
 
 \textbf{Recurrent base.} The GRU is clearly better on text close to its training data: the enwik8 test split drops from 1.679 to 1.501 bits per byte (1{,}049{,}464 to 938{,}021 bytes, $-10.6$\%), web text by 3.5\% (1.895 to 1.828); on the validation split the pooled loss falls from 1.741 to 1.593. It is 7.6\% worse on Python (the MLP's window of 12 bytes plus predictors suffices there) and no better on binary data, so the pooled total of all 83 files is the same (2.879 against 2.878 bits per byte). For orientation, NNCP's small LSTM (542k parameters) is reported at 1.64 bits per byte on enwik8~\cite{bellard}; that figure is for the whole 100\,MB file, coded online with no separate training data or test split, and is not comparable with our 5\,MB test split (1.674 for the MLP with adapters, 1.496 for the GRU).
-The price is speed: decoding runs at 12.0\,KB/s on one core against 76\,KB/s, because the recurrent step cannot be turned into table lookups. Each model was trained once, the MLP for 40 minutes and the GRU for 1.9 hours (115\,M byte positions, about half of the training split); the GRU's training loss was still decreasing.
+The price is speed: decoding runs at 12.0\,KB/s on one core against 76\,KB/s, because the recurrent step cannot be turned into table lookups. The MLP trains in 40 minutes and the GRU in 1.9 hours (115\,M byte positions, about half of the training split); the GRU's training loss was still decreasing.
 
 \textbf{Integer recurrent base.} On the validation split the integer engine measures 1.262 bits per byte for this model (1.266 on enwik8, 1.443 on web text, 0.795 on Python), against 1.663 for the int8 MLP (both without the escape), 1.593 for the GRU and 1.741 for the MLP base. It saw 36 times more training data than the MLP base and has 4.4 times its parameters, so this is not a comparison of architectures, and the Python figure may be helped by licence headers that training and validation files share. It has no adapter search and is not part of Table~\ref{tab:variants}. As a single block it decodes 5.7\,KB/s on one core (one run on 256\,KB).
 
@@ -750,7 +752,7 @@ on 70.
 
 \emph{Do adapters still help on a recurrent base?} Yes, where the file differs from the training data. With adapters on the output layer, the search chose an adapter for 39 of the 83 files and saved 1{,}263{,}093 bytes (14.6\% of the GRU's base-only output): Canterbury 2.546 to 1.370, Calgary 2.574 to 2.171, Silesia 3.658 to 3.203, enwik8 1.501 to 1.496, and none of the 42 web and Python files. To compare like with like, the MLP was also searched with output-layer adapters only: 28 files, 218{,}168 bytes (2.5\%), pooled 2.806. The GRU's output-layer adapters (pooled 2.459) recover most of what the MLP gets from adapters on all layers (2.337, 36 files, 1{,}625{,}844 bytes): the recurrent state gives a low-rank correction of the output layer more to work with.
 
-\textbf{Integer base.} The 12M-parameter integer network, trained for 9.2 hours on 223\,M byte positions (about one pass over the training split), is smaller than the MLP base on enwik8 (1.607 against 1.679 bits per byte, $-4.3$\%), web text (1.808 against 1.895) and Python (1.162 against 1.224), and about equal on the binary-heavy corpora (Canterbury 2.553 against 2.542, Calgary 2.614 against 2.591, Silesia 3.645 against 3.580), so the pooled total is 0.7\% larger than the MLP base's (2.898 against 2.878) and 24\% larger than that of the MLP with adapters (2.337). It stays behind the GRU on enwik8 (1.501). Quantization costs little: the exported integer model matched the training simulation to $10^{-4}$ bits per byte on a small model, and on the validation split the integer engine measured 1.663 bits per byte (without escape; 1.741 for the MLP). A checkpoint at 30\% of the training budget had been at 1.690 on enwik8; the further 0.08 bits per byte came from the remaining training together with the falling learning rate, which this experiment does not separate.
+\textbf{Integer base.} The 12M-parameter integer network, trained for 9.2 hours on 223\,M byte positions (about one pass over the training split), is smaller than the MLP base on enwik8 (1.607 against 1.679 bits per byte, $-4.3$\%), web text (1.808 against 1.895) and Python (1.162 against 1.224), and about equal on the binary-heavy corpora (Canterbury 2.553 against 2.542, Calgary 2.614 against 2.591, Silesia 3.645 against 3.580), so the pooled total is 0.7\% larger than the MLP base's (2.898 against 2.878; 0.7--1.9\% over three training seeds) and 24\% larger than that of the MLP with adapters (2.337). It stays behind the GRU on enwik8 (1.501). Quantization costs little: the exported integer model matched the training simulation to $10^{-4}$ bits per byte on a small model, and on the validation split the integer engine measured 1.663 bits per byte (without escape; 1.741 for the MLP). A checkpoint at 30\% of the training budget had been at 1.690 on enwik8; the further 0.08 bits per byte came from the remaining training together with the falling learning rate, which this experiment does not separate.
 The model has nine times the parameters of the MLP and was trained for 9.2 hours rather than 40 minutes, so this is not a like-for-like architecture comparison. It is consistent with the observation of Section~\ref{sec:valsel} that the smaller models are limited by capacity on text; it does not extend to binary data.
 
 \textbf{Cross-device exactness and speed.} For ten files (text, Python and binary; 3.7\,KB to 1\,MB; 1 to 1024 blocks) the file written by the GPU was byte-identical to the file written by the CPU, the CPU decoded the GPU's file (also through the portable, non-AVX2 code path), and the GPU decoded the CPU's file, with no mismatch on the one GPU/CPU pair tested; the whole 84-file benchmark round-trips on the CPU. Table~\ref{tab:variantspeed} gives speed on 1\,MB of enwik8.
@@ -778,9 +780,28 @@ int8 12M, GPU, 1024 blocks & 26.2 & 26.1 \\
 \end{tabular}
 \end{table}
 
-\textbf{Caveats.} Each network was trained once, for different times (1.9\,h and 9.2\,h, partly on a shared GPU) and, for
-the integer network, with nine times the parameters, so the differences between them and with the MLP are not controlled
-comparisons of architecture. The integer network has no adapter search, and its GPU path was measured on one card only.
+\textbf{Training seeds.} The MLP, the GRU and the int8 network were each trained twice more, with seeds 43 and 44
+(initialization and batch order) and otherwise the settings above, and scored without adapters on the validation split
+and the same 83 files (all round trips succeeded). Table~\ref{tab:modelseeds} gives the mean and standard deviation over
+the three seeds; the other tables show seed 42. Against the MLP of the same seed, the GRU is 10.3--10.6\% smaller on
+enwik8, 2.4--3.5\% smaller on web text, 7.3--10.0\% larger on Python and within 0.5\% on the total of all files. The
+int8 network is 3.1--4.3\% smaller on enwik8, 3.1--4.6\% on web text and 4.1--5.1\% on Python, and 0.7--1.9\% larger on
+the total: seed 42 was its best. Its seed-42 run also set the learning rate by wall-clock time and the two others by
+step (the same 435{,}649 steps), so its spread may include that difference. The integer recurrent model was trained
+once, and the adapter searches were not repeated over training seeds.
+
+\begin{table}[!t]
+\centering
+\caption{Bits per byte without adapters over three training seeds (mean $\pm$ sample standard deviation). The
+validation row is the ideal code length without the escape; the others are file sizes.}
+\label{tab:modelseeds}
+\footnotesize\setlength{\tabcolsep}{4pt}
+\input{generated/tab_modelseeds.tex}
+\end{table}
+
+\textbf{Caveats.} The networks were trained for different times (40\,min, 1.9\,h and 9.2\,h, partly on a shared GPU) and
+the integer network has nine times the parameters, so the differences between them are not controlled comparisons of
+architecture. The integer network has no adapter search, and its GPU path was measured on one card only.
 Each coded model is the
 last checkpoint of a fixed training budget, not selected on test results. The integer recurrent model saw 36 times more
 data as the MLP base, so its test figures compare trained models, not architectures.

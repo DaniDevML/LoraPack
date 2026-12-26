@@ -204,6 +204,7 @@ def main():
     ap.add_argument("--max-steps", type=int, default=0); ap.add_argument("--warmup", type=int, default=300)
     ap.add_argument("--ckpt-every", type=float, default=600.0); ap.add_argument("--eval-every", type=float, default=0.0)
     ap.add_argument("--scale-every", type=int, default=20); ap.add_argument("--seed", type=int, default=42); ap.add_argument("--resume", action="store_true")
+    ap.add_argument("--steps", type=int, default=0, help="train for this many steps (schedule by step, not by time)")
     a = ap.parse_args()
     t0 = time.time()
     tr = Corpus(a.train, a.k)
@@ -227,10 +228,10 @@ def main():
     start = time.time(); last_ckpt = start; last_eval = start; acc = 0.0; cnt = 0; step = step0
     while True:
         el = elapsed0 + time.time() - start
-        frac = el / a.time_budget
+        frac = step / a.steps if a.steps else el / a.time_budget
         if frac >= 1.0 or (a.max_steps and step - step0 >= a.max_steps):
             break
-        lr = a.lr * min(1.0, (step - step0 + 1) / a.warmup) * (0.03 + 0.97 * 0.5 * (1 + math.cos(math.pi * frac)))
+        lr = a.lr * min(1.0, (step + 1) / a.warmup) * (0.03 + 0.97 * 0.5 * (1 + math.cos(math.pi * frac)))
         if step % a.scale_every == 0:
             net.refresh_scales()
         tok, tg = q.get()

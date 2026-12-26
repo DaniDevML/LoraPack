@@ -344,6 +344,18 @@ class Net:
             f.write(b"NCG1" + struct.pack("<III", self.h, DE, DP))
             f.write(self.P.copy_to_host().astype("<f4").tobytes())
 
+    # full training state, so that a run can be stopped (the PC shut down) and continued
+    def save_state(self, path, step):
+        tmp = path + ".tmp.npz"
+        np.savez(tmp, p=self.P.copy_to_host(), m=self.M1.copy_to_host(), v=self.V1.copy_to_host(), t=self.t, step=step)
+        os.replace(tmp, path)
+
+    def load_state(self, path):
+        with np.load(path) as z:
+            self.P.copy_to_device(z["p"]); self.M1.copy_to_device(z["m"]); self.V1.copy_to_device(z["v"])
+            self.t = int(z["t"])
+            return int(z["step"])
+
     def load_params(self, path):
         raw = open(path, "rb").read()
         assert raw[:4] == b"NCG1"
@@ -461,6 +473,7 @@ def main():
     ap.add_argument("--lr", type=float, default=3e-3); ap.add_argument("--clip", type=float, default=1.0)
     ap.add_argument("--seed", type=int, default=42); ap.add_argument("--eval-every", type=int, default=1000)
     ap.add_argument("--gradcheck", action="store_true"); ap.add_argument("--init"); ap.add_argument("--save-every", type=int, default=500)
+    ap.add_argument("--ckpt-every", type=float, default=300.0, help="seconds between checkpoints (<out>.ckpt.npz); an existing one is resumed")
     a = ap.parse_args()
     t0 = time.time()
     tr = Corpus(a.train)
@@ -479,21 +492,29 @@ def main():
     if va is not None:  # fixed validation subset for the periodic check: all web/python-sized docs and 200 KB of every large one
         val_ids = list(range(len(va.starts)))
     q = queue.Queue(maxsize=6)
+    ckpt = a.out + ".ckpt.npz"
+    step0 = net.load_state(ckpt) if os.path.exists(ckpt) else 0
+    if step0:
+        print(f"resumed at step {step0}", flush=True)
 
     def producer():
-        r = np.random.default_rng(a.seed + 1)
+        r = np.random.default_rng(a.seed + 1 + step0)
         docs = np.full(a.batch, -1, np.int64); pos = np.zeros(a.batch, np.int64)
         pick = lambda: int(np.searchsorted(cum, r.integers(0, tr.n), side="right"))  # position-uniform, as for the MLP
-        for _ in range(a.steps):
+        for _ in range(step0, a.steps):
             q.put(make_batch(tr, docs, pos, a.T, pick, a.batch))
 
     threading.Thread(target=producer, daemon=True).start()
     t0 = time.time(); acc = 0.0; cnt = 0; toks = 0
-    for step in range(a.steps):
+    last_ckpt = time.time()
+    for step in range(step0, a.steps):
         hb = q.get()
         lr = a.lr * min(1.0, (step + 1) / 100) * (0.05 + 0.95 * 0.5 * (1 + math.cos(math.pi * step / a.steps)))
         net.step(to_dev(hb), lr, a.clip)
         acc += float(net.loss.copy_to_host()[0]); cnt += hb["nvalid"]; toks += hb["nvalid"]
+        if time.time() - last_ckpt > a.ckpt_every and step + 1 != a.steps:
+            net.save_state(ckpt, step + 1)
+            last_ckpt = time.time()
         if (step + 1) % 50 == 0:
             print(f"step {step + 1:>6}/{a.steps}  {acc / max(cnt, 1) / math.log(2):.3f} bits/byte  {toks / (time.time() - t0):.0f} tok/s  {time.time() - t0:.0f}s", flush=True)
             acc = 0.0; cnt = 0
@@ -503,6 +524,7 @@ def main():
             print(f"  validation {evaluate(net, va, val_ids, max_len=50_000):.4f} bits/byte after {step + 1} steps (enwik8 pieces cut to 50 KB)", flush=True)
             net.save(a.out)
     net.save(a.out)
+    net.save_state(ckpt, a.steps)
     if va is not None:
         print(f"final validation {evaluate(net, va, val_ids, max_len=50_000):.4f} bits/byte (enwik8 pieces cut to 50 KB)", flush=True)
     print("saved", a.out)
