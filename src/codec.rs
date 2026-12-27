@@ -13,6 +13,7 @@
 //! The decoder recomputes the CRC-32 of its output and refuses a mismatch.
 
 use crate::ckpt::{Ckpt, Reader, Snapshot};
+use crate::mix::{FileMix, FILE_ORDER};
 use crate::model::{cum_freqs, Lora, TOT};
 use crate::net::{records, Net};
 use crate::rc::*;
@@ -303,20 +304,29 @@ pub enum Adapt<'a> {
     Online(OnlineCfg),
     /// online adaptation starting from a transmitted adapter (rank and mask are those of the adapter)
     Hybrid(&'a Lora, OnlineCfg),
+    /// online adaptation, mixed with a context model of the file of this order (for long files)
+    Mixed(OnlineCfg, u8),
+}
+
+fn file_mix_of(a: &Adapt) -> Option<FileMix> {
+    match a {
+        Adapt::Mixed(_, order) => Some(FileMix::new(*order)),
+        _ => None,
+    }
 }
 
 fn rank_of(a: &Adapt) -> usize {
     match a {
         Adapt::None => 1,
         Adapt::Fixed(l) => l.rank,
-        Adapt::Online(c) => c.rank,
+        Adapt::Online(c) | Adapt::Mixed(c, _) => c.rank,
         Adapt::Hybrid(l, _) => l.rank,
     }
 }
 
 fn online_of<N: Net>(net: &N, a: &Adapt) -> Option<Online> {
     match a {
-        Adapt::Online(c) => Some(Online::new(net.lora_dims(), *c)),
+        Adapt::Online(c) | Adapt::Mixed(c, _) => Some(Online::new(net.lora_dims(), *c)),
         Adapt::Hybrid(l, c) => Some(Online::from(revive(net.lora_dims(), l), *c)),
         _ => None,
     }
@@ -356,10 +366,11 @@ pub fn encode_stream_ck<N: Net>(net: &N, ad: Adapt, data: &[u8], recs: Option<&[
     let (mut cum, mut mixed) = ([0u32; 257], [0u32; 257]);
     let mut esc = Escape::new();
     let mut online = online_of(net, &ad);
+    let mut file = file_mix_of(&ad);
     let fixed = if let Adapt::Fixed(l) = &ad { Some(*l) } else { None };
     let mut e = Encoder::new();
     let start = match (&ck, &mut live) {
-        (Some(c), Some((tr, _))) => c.resume(&mut [tr, &mut esc, &mut online, &mut e]),
+        (Some(c), Some((tr, _))) => c.resume(&mut [tr, &mut esc, &mut online, &mut file, &mut e]),
         _ => 0,
     };
     for t in start..data.len() {
@@ -372,16 +383,22 @@ pub fn encode_stream_ck<N: Net>(net: &N, ad: Adapt, data: &[u8], recs: Option<&[
             (None, None) => unreachable!(),
         };
         let tin = cum_freqs(net.forward(online.as_ref().map(|o| &o.lora).or(fixed), rec, &mut w), &mut cum);
-        let total = esc.mix(&cum, tin, &mut mixed);
+        let mut total = esc.mix(&cum, tin, &mut mixed);
+        if let Some(f) = file.as_mut() {
+            total = f.mix(&mut mixed, total);
+        }
         let b = data[t] as usize;
         e.encode(mixed[b], mixed[b + 1] - mixed[b], total);
         esc.update(b, &cum, tin);
+        if let Some(f) = file.as_mut() {
+            f.update(data[t]);
+        }
         if let Some(o) = online.as_mut() {
             o.observe(net, rec, b, &mut w);
         }
         if let Some((tr, _)) = &mut live {
             net.push(tr, &data[..t + 1]);
-            if ck.as_mut().is_some_and(|c| c.tick(t + 1, &[tr, &esc, &online, &e])) {
+            if ck.as_mut().is_some_and(|c| c.tick(t + 1, &[tr, &esc, &online, &file, &e])) {
                 return None;
             }
         }
@@ -401,14 +418,18 @@ pub fn decode_stream_ck<N: Net>(net: &N, ad: Adapt, payload: &[u8], n: usize, mu
     let (mut cum, mut mixed) = ([0u32; 257], [0u32; 257]);
     let mut esc = Escape::new();
     let mut online = online_of(net, &ad);
+    let mut file = file_mix_of(&ad);
     let fixed = if let Adapt::Fixed(l) = &ad { Some(*l) } else { None };
     let mut out: Vec<u8> = Vec::with_capacity(n);
     let mut d = Decoder::new(payload);
-    let start = ck.as_ref().map_or(0, |c| c.resume(&mut [&mut tr, &mut esc, &mut online, &mut d, &mut out]));
+    let start = ck.as_ref().map_or(0, |c| c.resume(&mut [&mut tr, &mut esc, &mut online, &mut file, &mut d, &mut out]));
     for t in start..n {
         net.step(&mut tr, &out, &mut rec);
         let tin = cum_freqs(net.forward(online.as_ref().map(|o| &o.lora).or(fixed), &rec, &mut w), &mut cum);
-        let total = esc.mix(&cum, tin, &mut mixed);
+        let mut total = esc.mix(&cum, tin, &mut mixed);
+        if let Some(f) = file.as_mut() {
+            total = f.mix(&mut mixed, total);
+        }
         let target = d.target(total);
         let sym = mixed.partition_point(|&c| c <= target) - 1;
         d.consume(mixed[sym], mixed[sym + 1] - mixed[sym]);
@@ -416,27 +437,44 @@ pub fn decode_stream_ck<N: Net>(net: &N, ad: Adapt, payload: &[u8], n: usize, mu
         if let Some(o) = online.as_mut() {
             o.observe(net, &rec, sym, &mut w);
         }
+        if let Some(f) = file.as_mut() {
+            f.update(sym as u8);
+        }
         out.push(sym as u8);
         net.push(&mut tr, &out);
-        if ck.as_mut().is_some_and(|c| c.tick(t + 1, &[&tr, &esc, &online, &d, &out])) {
+        if ck.as_mut().is_some_and(|c| c.tick(t + 1, &[&tr, &esc, &online, &file, &d, &out])) {
             return None;
         }
     }
     Some(out)
 }
 
-/// The output of a single arm for a long file, with checkpoints: the base model alone (`online` = None) or online
-/// adaptation with one configuration. Raw storage if that is smaller. None if the checkpoint stopped the run.
-pub fn one_arm_ck<N: Net>(net: &N, data: &[u8], online: Option<OnlineCfg>, ck: &mut Ckpt) -> Option<Vec<u8>> {
-    let full = match online {
-        None => net.base_file_ck(data, ck)?,
-        Some(c) => {
-            let p = encode_stream_ck(net, Adapt::Online(c), data, None, Some(ck))?;
+/// The output of a single arm for a long file, with checkpoints: the base model alone (`Adapt::None`), online
+/// adaptation or the mixed mode. Raw storage if that is smaller. None if the checkpoint stopped the run.
+pub fn one_arm_ck<N: Net>(net: &N, data: &[u8], how: Adapt, ck: &mut Ckpt) -> Option<Vec<u8>> {
+    let full = match how {
+        Adapt::None => net.base_file_ck(data, ck)?,
+        Adapt::Online(c) => {
+            let p = encode_stream_ck(net, how, data, None, Some(ck))?;
             pack_online(net.fingerprint(), data, &c, &p)
         }
+        Adapt::Mixed(c, order) => {
+            let p = encode_stream_ck(net, how, data, None, Some(ck))?;
+            pack_mixed(net.fingerprint(), data, &c, order, &p)
+        }
+        Adapt::Fixed(_) | Adapt::Hybrid(..) => panic!("transmitted adapters are fitted first"),
     };
     let raw = pack_raw(data);
     Some(if raw.len() <= full.len() { raw } else { full })
+}
+
+fn pack_mixed(fingerprint: u32, data: &[u8], c: &OnlineCfg, order: u8, payload: &[u8]) -> Vec<u8> {
+    let mut o = header(7, crc32(data), fingerprint, data.len());
+    o.extend_from_slice(&[c.rank as u8, c.mask, c.every]);
+    o.extend_from_slice(&c.lr.to_le_bytes());
+    o.push(order);
+    o.extend_from_slice(payload);
+    o
 }
 
 fn header(mode: u8, crc: u32, fingerprint: u32, n: usize) -> Vec<u8> {
@@ -506,6 +544,8 @@ pub struct EncOpts {
     pub hybrid: Vec<OnlineCfg>,
     /// step size and rate weight of the adapters the hybrid starts from, if they are not those of the sent ones
     pub hybrid_fit: Option<(f32, f32)>,
+    /// online settings to also try with a context model of the file mixed in
+    pub mixed: Vec<OnlineCfg>,
     /// rate term and quantization-aware bits of the adapter fit (see `TuneOpts`)
     pub rate: f32,
     pub qat: u8,
@@ -542,6 +582,8 @@ pub enum Arm {
     Online,
     /// transmitted adapter plus online adaptation
     Hybrid,
+    /// online adaptation mixed with a model of the file
+    Mixed,
 }
 
 pub struct Candidate {
@@ -633,6 +675,14 @@ pub fn candidates<N: Net>(net: &N, data: &[u8], o: &EncOpts) -> Vec<Candidate> {
         });
         add(Arm::Online, what, full);
     }
+    for c in &o.mixed {
+        let what = format!("mixed rank {} mask {} every {} lr {}", c.rank, c.mask, c.every, c.lr);
+        let name = format!("mixed-{}-{}-{}-{}", c.rank, c.mask, c.every, c.lr);
+        let full = cached(dir, &name, || {
+            pack_mixed(fp, data, c, FILE_ORDER, &encode_stream(net, Adapt::Mixed(*c, FILE_ORDER), data, Some(&recs)))
+        });
+        add(Arm::Mixed, what, full);
+    }
     let how = o.hybrid_fit.unwrap_or((o.lr, o.rate));
     let mut start = if o.hybrid_fit.is_none() { sent } else { Vec::new() };
     for c in &o.hybrid {
@@ -672,7 +722,7 @@ pub fn decompress_ck<N: Net>(net: &N, b: &[u8], mut ck: Option<&mut Ckpt>) -> Re
     let crc = u32::from_le_bytes(b[4..8].try_into().unwrap());
     let out = match mode {
         0 => Some(b[8..].to_vec()),
-        2..=4 => {
+        2..=4 | 7 => {
             let mut pos = 8;
             let fp = u32::from_le_bytes(b.get(pos..pos + 4).ok_or("truncated")?.try_into().unwrap());
             pos += 4;
@@ -680,13 +730,21 @@ pub fn decompress_ck<N: Net>(net: &N, b: &[u8], mut ck: Option<&mut Ckpt>) -> Re
                 return Err("base model mismatch (file was made with a different base model)".into());
             }
             let n = get_varint(b, &mut pos)? as usize;
-            if mode == 3 {
+            if mode == 3 || mode == 7 {
                 let h = b.get(pos..pos + 7).ok_or("truncated")?;
                 let c = OnlineCfg { rank: h[0] as usize, mask: h[1], every: h[2], lr: f32::from_le_bytes(h[3..7].try_into().unwrap()) };
                 if c.rank == 0 || c.rank > 64 || c.every == 0 {
                     return Err("bad online parameters".into());
                 }
-                decode_stream_ck(net, Adapt::Online(c), &b[pos + 7..], n, ck.take())
+                if mode == 3 {
+                    decode_stream_ck(net, Adapt::Online(c), &b[pos + 7..], n, ck.take())
+                } else {
+                    let order = *b.get(pos + 7).ok_or("truncated")?;
+                    if !(1..=16).contains(&order) {
+                        return Err("bad context order".into());
+                    }
+                    decode_stream_ck(net, Adapt::Mixed(c, order), &b[pos + 8..], n, ck.take())
+                }
             } else {
                 let rank = *b.get(pos).ok_or("truncated")? as usize;
                 let qbits = *b.get(pos + 1).ok_or("truncated")?;
@@ -776,13 +834,14 @@ mod tests {
             hybrid: vec![OnlineCfg { rank: 2, mask: 4, every: 8, lr: 1e-3 }, OnlineCfg { rank: 3, mask: 7, every: 8, lr: 1e-3 }],
             rate: 1.0,
             hybrid_fit: Some((1e-2, 0.5)),
+            mixed: vec![OnlineCfg { rank: 1, mask: 4, every: 8, lr: 3e-3 }],
             qat: 0,
             verbose: false,
             cache: None,
         };
         // every candidate of every arm decodes to the input
         let all = candidates(&base, &data, &o);
-        for arm in [Arm::Raw, Arm::Base, Arm::Sent, Arm::Online, Arm::Hybrid] {
+        for arm in [Arm::Raw, Arm::Base, Arm::Sent, Arm::Online, Arm::Hybrid, Arm::Mixed] {
             assert!(all.iter().any(|c| c.arm == arm), "{arm:?}");
         }
         for c in &all {
@@ -840,7 +899,7 @@ mod tests {
     fn checksum_detects_corruption() {
         let base = small_base();
         let data: Vec<u8> = b"the quick brown fox jumps over the lazy dog. ".repeat(40);
-        let o = EncOpts { ranks: vec![0], masks: vec![], qbits: vec![], epochs: 1, batch: 64, lr: 5e-3, l1: 0.0, seed: 0, online: vec![], hybrid: vec![], hybrid_fit: None, rate: 0.0, qat: 0, verbose: false, cache: None };
+        let o = EncOpts { ranks: vec![0], masks: vec![], qbits: vec![], epochs: 1, batch: 64, lr: 5e-3, l1: 0.0, seed: 0, online: vec![], hybrid: vec![], hybrid_fit: None, mixed: vec![], rate: 0.0, qat: 0, verbose: false, cache: None };
         let mut c = compress(&base, &data, &o);
         assert_eq!(decompress(&base, &c).unwrap(), data);
         c[4] ^= 1; // stored CRC no longer matches the (correctly decoded) data

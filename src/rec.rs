@@ -639,7 +639,7 @@ pub fn is_rec_file(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::codec::{candidates, decompress, decompress_ck, one_arm_ck, Arm, EncOpts, OnlineCfg};
+    use crate::codec::{candidates, decompress, decompress_ck, one_arm_ck, Adapt, Arm, EncOpts, OnlineCfg};
     use crate::q8::decompress_q8;
 
     #[test]
@@ -741,12 +741,13 @@ mod tests {
             hybrid: vec![OnlineCfg { rank: 2, mask: 7, every: 8, lr: 1e-3 }],
             rate: 1.0,
             hybrid_fit: None,
+            mixed: vec![OnlineCfg { rank: 1, mask: 4, every: 8, lr: 3e-3 }],
             qat: 0,
             verbose: false,
             cache: None,
         };
         let all = candidates(&m, &data, &o);
-        for arm in [Arm::Base, Arm::Sent, Arm::Online, Arm::Hybrid] {
+        for arm in [Arm::Base, Arm::Sent, Arm::Online, Arm::Hybrid, Arm::Mixed] {
             assert!(all.iter().any(|c| c.arm == arm), "{arm:?}");
         }
         for c in &all {
@@ -763,14 +764,16 @@ mod tests {
             data.extend_from_slice(format!("line {} of the test\n", i % 7).as_bytes());
         }
         let path = std::env::temp_dir().join(format!("lorapack-ckpt-test-{}", std::process::id()));
-        for online in [None, Some(OnlineCfg { rank: 2, mask: 7, every: 8, lr: 1e-2 })] {
+        let c = OnlineCfg { rank: 2, mask: 7, every: 8, lr: 1e-2 };
+        for how in 0..3 {
+            let arm = || [Adapt::None, Adapt::Online(c), Adapt::Mixed(c, 5)].into_iter().nth(how).unwrap();
             let ck = |what: &str, input: &[u8]| Ckpt::new(path.clone(), 3600, what, input);
-            let whole = one_arm_ck(&m, &data, online, &mut ck("enc", &data)).unwrap();
+            let whole = one_arm_ck(&m, &data, arm(), &mut ck("enc", &data)).unwrap();
             let mut first = ck("enc", &data);
             first.stop_at = Some(700);
-            assert!(one_arm_ck(&m, &data, online, &mut first).is_none());
+            assert!(one_arm_ck(&m, &data, arm(), &mut first).is_none());
             assert!(path.exists());
-            assert_eq!(one_arm_ck(&m, &data, online, &mut ck("enc", &data)).unwrap(), whole);
+            assert_eq!(one_arm_ck(&m, &data, arm(), &mut ck("enc", &data)).unwrap(), whole);
             let mut first = ck("dec", &whole);
             first.stop_at = Some(700);
             assert!(decompress_ck(&m, &whole, Some(&mut first)).unwrap().is_none());

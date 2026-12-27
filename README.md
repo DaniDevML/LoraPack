@@ -240,7 +240,7 @@ non-bit-reproducible, so a retrained model will differ slightly.
 | `src/q8.rs`, `tools/qat_train.py`, `tools/fast_gemm.py` | Integer-only int8 base model: CPU engine, quantization-aware GPU trainer, fast CUDA matrix products |
 | `bench/q8_run.py`, `compare_models.py`, `make_variant_tables.py` | Benchmark the int8 model; compare result sets; the paper's table of base models |
 | `bench/results_gru/`, `results_mlp_output_only/`, `results_q8/` | Raw per-file results of the base-model experiments |
-| `docs/` | Write-ups of the GRU and int8 experiments |
+| `docs/` | Write-ups of the GRU and int8 experiments and of the work on long files |
 | `bench/run_seeds.sh`, `score_seeds.sh`, `seed_table.py` | Further training seeds of the base models: train (restartable), score, tabulate |
 | `examples/overlap.rs` | Contamination check: share of each evaluation file's 32-byte windows found in the training data |
 | `bench/prepare_data.py` | Downloads the public datasets and builds the train / validation / test splits |

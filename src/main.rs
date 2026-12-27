@@ -18,12 +18,13 @@ const USAGE: &str = "usage:
       --online adds candidates whose adapter is learned while coding (not transmitted), e.g. --online 1:7:0.003:4
       ranks: LoRA ranks to try (0 = base model only); masks: bitmask of adapted layers (1=W1, 2=W2, 4=Wo)
       --hybrid rank:mask:lr:every,... adds candidates that send an adapter and keep adapting it while coding
+      --mixed rank:mask:lr:every,... adds online candidates mixed with a context model of the file (helps long files)
       --rate W adds the cost of sending the adapter to its fit (0 = off), --hybrid-fit lr:rate fits the hybrid's adapters separately; --qat B makes the fit aware of B-bit quantization
   lorapack study      <file> --base base.ncb [options of compress]
       one TSV line: size of the best candidate of each kind (base, sent, online, hybrid), each decoded and compared
       --cache dir keeps finished fits and candidates, so that an interrupted run resumes
   compress and decompress of a long file take --checkpoint <file> [--checkpoint-every seconds, 600]: the run writes its
-      state there and resumes from it (compress: with --ranks 0, or --ranks \"\" and one --online setting)
+      state there and resumes from it (compress: with --ranks 0, or --ranks \"\" and one --online or --mixed setting)
   lorapack decompress <in> <out> --base base.ncb
   the --base file selects the model family (detected from its header):
       MLP (NCB1, default)  the shared base of the paper, all of the above
@@ -177,6 +178,7 @@ fn enc_opts(o: &HashMap<String, String>, defaults: (&str, &str, usize), verbose:
         },
         qat: get(o, "qat", 0),
         verbose,
+        mixed: parse_online(o.get("mixed").map_or("", |s| s.as_str()))?,
         cache: o.get("cache").map(std::path::PathBuf::from),
     })
 }
@@ -186,17 +188,18 @@ fn code_adapted<N: Net>(net: &N, cmd: &str, input: &[u8], out_path: &str, o: &Ha
     let t0 = Instant::now();
     // --checkpoint <file>: a single long run (the base model alone or one online setting) that can be interrupted
     let mut ck = o.get("checkpoint").map(|p| {
-        let what = format!("{cmd} {:08x} {:?} {:?}", net.fingerprint(), o.get("ranks"), o.get("online"));
+        let what = format!("{cmd} {:08x} {:?} {:?}", net.fingerprint(), o.get("ranks"), (o.get("online"), o.get("mixed")));
         Ckpt::new(p.into(), get(o, "checkpoint-every", 600), &what, input)
     });
     let out = if let (Some(ck), "compress") = (ck.as_mut(), cmd) {
         let eo = enc_opts(o, ("0", "4,6,8", 30), false)?;
-        let online = match (eo.ranks.as_slice(), eo.online.as_slice(), eo.hybrid.as_slice()) {
-            ([0], [], []) => None,
-            ([], [c], []) => Some(*c),
-            _ => return Err("--checkpoint takes --ranks 0, or --ranks \"\" with one --online setting".into()),
+        let how = match (eo.ranks.as_slice(), eo.online.as_slice(), eo.mixed.as_slice(), eo.hybrid.as_slice()) {
+            ([0], [], [], []) => Adapt::None,
+            ([], [c], [], []) => Adapt::Online(*c),
+            ([], [], [c], []) => Adapt::Mixed(*c, lorapack::mix::FILE_ORDER),
+            _ => return Err("--checkpoint takes --ranks 0, or --ranks \"\" with one --online or --mixed setting".into()),
         };
-        let c = one_arm_ck(net, input, online, ck).expect("nothing stops the run");
+        let c = one_arm_ck(net, input, how, ck).expect("nothing stops the run");
         eprintln!("{} -> {} bytes in {:.1}s", input.len(), c.len(), t0.elapsed().as_secs_f32());
         c
     } else if cmd == "compress" {
@@ -470,9 +473,9 @@ fn run() -> Result<(), String> {
                 let m = Rec::load(bpath)?;
                 // the adapter modes (2-4) when asked for or found in the file; otherwise the integer coder
                 let adapt = if cmd == "compress" {
-                    ["ranks", "online", "hybrid", "checkpoint"].iter().any(|k| o.contains_key(*k))
+                    ["ranks", "online", "hybrid", "mixed", "checkpoint"].iter().any(|k| o.contains_key(*k))
                 } else {
-                    matches!(input.get(3), Some(2..=4)) || o.contains_key("checkpoint")
+                    matches!(input.get(3), Some(2..=4 | 7)) || o.contains_key("checkpoint")
                 };
                 if !adapt {
                     return code_int(&m, cmd, &input, &pos[2], &o);

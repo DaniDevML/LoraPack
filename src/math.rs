@@ -125,6 +125,18 @@ pub fn exp_f(x: f32) -> f32 {
     f32::from_bits(((n as i32 + 127) as u32) << 23) * p
 }
 
+/// Natural logarithm of a positive, normal f32, from + * / and bit operations only (see `exp_f`). Absolute error
+/// below 1e-6.
+#[inline]
+pub fn ln_f(x: f32) -> f32 {
+    let bits = x.to_bits();
+    let e = ((bits >> 23) as i32 - 127) as f32;
+    let m = f32::from_bits((bits & 0x007f_ffff) | 0x3f80_0000); // in [1, 2)
+    let t = (m - 1.0) / (m + 1.0);
+    let t2 = t * t;
+    e * 0.693_147_2 + 2.0 * t * (1.0 + t2 * (1.0 / 3.0 + t2 * (1.0 / 5.0 + t2 * (1.0 / 7.0 + t2 * (1.0 / 9.0 + t2 / 11.0)))))
+}
+
 /// In-place softmax with the deterministic exp.
 pub fn softmax(l: &mut [f32]) {
     let mut m = f32::NEG_INFINITY;
