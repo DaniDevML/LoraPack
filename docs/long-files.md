@@ -58,6 +58,9 @@ for the output layer. It needs no floating-point function whose result differs b
 like the other modes. On a 200,000-byte piece of rustc, mode 7 with all layers gives 22,882 bytes against 24,051 for the
 same adapter without the context model (4.9% smaller), and decodes to the original.
 
+On short files there is nothing to learn: on pieces of 20,000 and 30,000 bytes the mode was 1–2% larger than the
+adapter alone. It is one more candidate for the encoder, not a replacement.
+
 Its cost over online adaptation is the context model: up to 2^25 nodes of 12 bytes (400 MB) for the longest files, and a
 small fraction of the network's time.
 
