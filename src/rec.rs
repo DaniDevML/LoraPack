@@ -19,8 +19,11 @@
 //! activations; everything before it stays integer. Nothing after it feeds the recurrent state, so fitting an adapter
 //! needs no back-propagation through time. Without adapters the file is coded by the integer coder alone.
 
+use std::sync::Arc;
+
 use crate::ckpt::{Ckpt, Reader, Snapshot};
 use crate::math::{matvec_acc, softmax, sparse_acc};
+use crate::mmap::{share, Bytes, Floats, Weights};
 use crate::model::{lora_bwd, lora_fwd, Lora};
 use crate::net::Net;
 use crate::pred::{unpack, Predictors, NB, NONE, NP};
@@ -31,20 +34,19 @@ const VOCAB: usize = 257;
 const SIG_HALF: i64 = 768;
 const EXPN: usize = 768;
 
-#[derive(Default)]
 struct Layer {
-    wg: Vec<i8>,
+    wg: Weights,
     mg: Vec<i64>,
     bg: Vec<i64>,
     mc: Vec<i64>,
     bc: Vec<i64>,
-    wo: Vec<i8>,
+    wo: Weights,
     mo: Vec<i64>,
     bo: Vec<i64>,
-    w1: Vec<i8>,
+    w1: Weights,
     m1: Vec<i64>,
     b1: Vec<i64>,
-    w2: Vec<i8>,
+    w2: Weights,
     m2: Vec<i64>,
     b2: Vec<i64>,
 }
@@ -54,14 +56,14 @@ pub struct Rec {
     pub de: usize,
     pub d: usize,
     pub f: usize,
-    emb: Vec<i8>,
-    pemb: Vec<i8>,
-    bemb: Vec<i8>,
-    win: Vec<i8>,
+    emb: Weights,
+    pemb: Weights,
+    bemb: Weights,
+    win: Weights,
     mwin: Vec<i64>,
     bwin: Vec<i64>,
     layers: Vec<Layer>,
-    wout: Vec<i8>,
+    wout: Weights,
     mout: Vec<i64>,
     bout: Vec<i64>,
     wb: Vec<i32>,
@@ -76,13 +78,13 @@ pub struct Rec {
 #[derive(Default)]
 struct Head {
     /// f x d
-    w1: Vec<f32>,
+    w1: Floats,
     b1: Vec<f32>,
     /// the d x f matrix W2, transposed (f x d) for the sparse product
-    w2t: Vec<f32>,
+    w2t: Floats,
     b2: Vec<f32>,
     /// 256 x d
-    wout: Vec<f32>,
+    wout: Floats,
     bout: Vec<f32>,
     wb: Vec<f32>,
 }
@@ -215,7 +217,7 @@ impl Rec {
         let y = self.layers.last().expect("at least one layer");
         const Q30: f64 = (1u64 << 30) as f64;
         const Q16: f64 = (1u64 << 16) as f64;
-        let w1 = (0..f * d).map(|i| (y.w1[i] as f64 * y.m1[i / d] as f64 / Q30) as f32).collect();
+        let w1: Vec<f32> = (0..f * d).map(|i| (y.w1[i] as f64 * y.m1[i / d] as f64 / Q30) as f32).collect();
         let b1 = y.b1.iter().map(|&b| (b as f64 / 127.0) as f32).collect();
         let mut w2t = vec![0f32; d * f];
         for r in 0..d {
@@ -224,14 +226,14 @@ impl Rec {
             }
         }
         let b2 = y.b2.iter().map(|&b| (b as f64 / Q16) as f32).collect();
-        let wout = (0..256 * d).map(|i| (self.wout[i] as f64 * 127.0 * self.mout[i / d] as f64 / (Q30 * 32.0)) as f32).collect();
+        let wout: Vec<f32> = (0..256 * d).map(|i| (self.wout[i] as f64 * 127.0 * self.mout[i / d] as f64 / (Q30 * 32.0)) as f32).collect();
         let bout = (0..256).map(|c| (self.bout[c] as f64 * self.mout[c] as f64 / (Q30 * 32.0)) as f32).collect();
         let wb = self.wb.iter().map(|&w| w as f32 / 32.0).collect();
-        Head { w1, b1, w2t, b2, wout, bout, wb }
+        Head { w1: w1.into(), b1, w2t: w2t.into(), b2, wout: wout.into(), bout, wb }
     }
 
     pub fn load(path: &str) -> Result<Rec, String> {
-        let b = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+        let b = Arc::new(Bytes::open(path).map_err(|e| format!("{path}: {e}"))?);
         if b.len() < 36 || &b[..4] != MAGIC {
             return Err("not an NCR1 recurrent model".into());
         }
@@ -246,7 +248,8 @@ impl Rec {
             pos += n;
             Ok(s)
         };
-        let i8s = |s: &[u8]| s.iter().map(|&x| x as i8).collect::<Vec<i8>>();
+        // int8 weights stay in the file (mmap.rs), everything wider is copied out
+        let i8s = |s: &[u8]| Weights::new(&b, s.as_ptr() as usize - b.as_ptr() as usize, s.len());
         let i32s = |s: &[u8]| s.chunks_exact(4).map(|c| i32::from_le_bytes(c.try_into().unwrap())).collect::<Vec<i32>>();
         let i64s = |s: &[u8]| s.chunks_exact(8).map(|c| i64::from_le_bytes(c.try_into().unwrap())).collect::<Vec<i64>>();
         let emb = i8s(take(VOCAB * de)?);
@@ -257,21 +260,23 @@ impl Rec {
         let bwin = i64s(take(8 * d)?);
         let mut layers = Vec::with_capacity(l);
         for _ in 0..l {
-            let mut y = Layer { wg: i8s(take(4 * d * d)?), ..Layer::default() };
-            y.mg = i64s(take(8 * d)?);
-            y.bg = i64s(take(8 * d)?);
-            y.mc = i64s(take(8 * d)?);
-            y.bc = i64s(take(8 * d)?);
-            y.wo = i8s(take(d * d)?);
-            y.mo = i64s(take(8 * d)?);
-            y.bo = i64s(take(8 * d)?);
-            y.w1 = i8s(take(f * d)?);
-            y.m1 = i64s(take(8 * f)?);
-            y.b1 = i64s(take(8 * f)?);
-            y.w2 = i8s(take(d * f)?);
-            y.m2 = i64s(take(8 * d)?);
-            y.b2 = i64s(take(8 * d)?);
-            layers.push(y);
+            // in the order of the file
+            layers.push(Layer {
+                wg: i8s(take(4 * d * d)?),
+                mg: i64s(take(8 * d)?),
+                bg: i64s(take(8 * d)?),
+                mc: i64s(take(8 * d)?),
+                bc: i64s(take(8 * d)?),
+                wo: i8s(take(d * d)?),
+                mo: i64s(take(8 * d)?),
+                bo: i64s(take(8 * d)?),
+                w1: i8s(take(f * d)?),
+                m1: i64s(take(8 * f)?),
+                b1: i64s(take(8 * f)?),
+                w2: i8s(take(d * f)?),
+                m2: i64s(take(8 * d)?),
+                b2: i64s(take(8 * d)?),
+            });
         }
         let wout = i8s(take(256 * d)?);
         let mout = i64s(take(8 * 256)?);
@@ -284,6 +289,11 @@ impl Rec {
         }
         let mut m = Rec { k, de, d, f, emb, pemb, bemb, win, mwin, bwin, layers, wout, mout, bout, wb, sig, exp, fp: 0, head: Head::default() };
         m.set_fingerprint();
+        // for runs that code many files side by side (bench/study.sh)
+        if let Some(dir) = std::env::var_os("LORAPACK_SHARE_DIR") {
+            let h = &mut m.head;
+            share(dir.as_ref(), &format!("head-{:08x}.f32", m.fp), &mut [&mut h.w1, &mut h.w2t, &mut h.wout]);
+        }
         Ok(m)
     }
 
@@ -304,18 +314,18 @@ impl Rec {
         let layers = weights
             .into_iter()
             .map(|[wg, wo, w1, w2]| Layer {
-                wg,
+                wg: wg.into(),
                 mg: vec![1 << 23; d],
                 bg: v64(d, 200),
                 mc: vec![1 << 29; d],
                 bc: v64(d, 9000),
-                wo,
+                wo: wo.into(),
                 mo: vec![1 << 31; d],
                 bo: v64(d, 9000),
-                w1,
+                w1: w1.into(),
                 m1: vec![1 << 21; f],
                 b1: v64(f, 40),
-                w2,
+                w2: w2.into(),
                 m2: vec![1 << 30; d],
                 b2: v64(d, 9000),
             })
@@ -324,6 +334,7 @@ impl Rec {
         let wb = (0..NP * NB).map(|_| rnd(40) as i32).collect();
         let sig = (-SIG_HALF..=SIG_HALF).map(|i| (32768.0 / (1.0 + (-i as f64 / 64.0).exp())).round() as i32).collect();
         let exp = (0..EXPN).map(|i| (16777216.0 * (-(i as f64) / 32.0).exp()).round() as u32).collect();
+        let (emb, pemb, bemb, win, wout) = (emb.into(), pemb.into(), bemb.into(), win.into(), wout.into());
         let mut m = Rec { k, de, d, f, emb, pemb, bemb, win, mwin: vec![1 << 31; d], bwin, layers, wout, mout: vec![1 << 23; 256], bout, wb, sig, exp, fp: 0, head: Head::default() };
         m.set_fingerprint();
         m

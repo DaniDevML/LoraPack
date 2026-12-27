@@ -8,11 +8,15 @@
 # <file-list> names one input file per line. <rows-dir>/<suite>__<file>.row holds the TSV line of each finished file
 # (suite = parent directory). Options for every file are given on the command line; --batch is added by file size
 # (128 below 200,000 bytes, else 256). Environment: LORAPACK (binary), BASE (base model, required).
+# The jobs share one copy of the recurrent base's weights in the processor's cache: the model file is mapped, and the
+# floating-point weights go through a file in <rows-dir> (LORAPACK_SHARE_DIR). Without this they are limited by main
+# memory, and eight of them do little more than one.
 set -u
 rows=$1; jobs=$2; list=$3; shift 3
 export LORAPACK=${LORAPACK:-./target/release/lorapack} BASE=${BASE:?set BASE to the base model} LORAPACK_THREADS=1
 export ROWS=$rows OPTS="$*"
 mkdir -p "$rows"
+export LORAPACK_SHARE_DIR=$rows
 
 one() {
   local f=$1 key n batch row

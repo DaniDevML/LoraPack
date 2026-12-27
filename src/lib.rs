@@ -2,6 +2,7 @@ pub mod ckpt;
 pub mod codec;
 pub mod gru;
 pub mod math;
+pub mod mmap;
 pub mod model;
 pub mod net;
 pub mod pred;
