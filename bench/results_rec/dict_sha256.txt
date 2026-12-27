@@ -1,0 +1,2 @@
+abb299a32a2efdf084c425fdb2c6e6a15a3c3cf9a624f65d0b604f33768295f6 *zstd_v2_small.dict
+530c23cb3cc4aaaceda218a4327d0052ee5df4d6fef2180e81f3bd62003a8779 *zstd_v2_large.dict

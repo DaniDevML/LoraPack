@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Turn the bench TSV files into the LaTeX fragments included by paper/paper.tex.
 
-    python -I bench/make_tables.py <results-dir> <out-dir>
+    python -I bench/make_tables.py <results-dir> <out-dir> [model bytes, default: the MLP base model file]
 
 <results-dir> holds one TSV per suite written by bench/bench.sh, and optionally
   seed1/, seed2/, ...   the same TSVs from repeated adapter searches (SEED=1, 2; BASELINES=none; bench/seed_study.py)
@@ -391,4 +391,6 @@ def main(rd, out):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 3:
+        MODEL_BYTES = int(sys.argv[3])
     main(sys.argv[1], sys.argv[2])
