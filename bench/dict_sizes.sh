@@ -6,7 +6,7 @@
 # The dictionaries of the recurrent base were trained on eight of its training shards, spread over all of them
 # (zstd 1.5.7, -B65536; --maxdict 112640 with the defaults of --train-fastcover, and --maxdict 6016360, the size of the model,
 # with --train-fastcover=d=8,f=26,k=256, k chosen among 256, 512 and 2048 by the total on the validation files. With the
-# default hash table (f=20) the large dictionary stops at 1.47 MB.
+# default hash table (f=20) the large dictionary stops at 1.47 MB).
 set -eu
 test=$1; out=$2
 : "${ZDICT_SMALL:?}" "${ZDICT_LARGE:?}"
