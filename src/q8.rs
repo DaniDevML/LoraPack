@@ -391,7 +391,7 @@ impl Q8Scratch {
     }
 }
 
-fn context(data: &[u8], t: usize, k: usize, out: &mut [u16]) {
+pub(crate) fn context(data: &[u8], t: usize, k: usize, out: &mut [u16]) {
     for i in 0..k {
         out[i] = if t > i { data[t - 1 - i] as u16 } else { PAD };
     }

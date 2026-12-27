@@ -221,7 +221,10 @@ pub struct Lora {
 
 impl Lora {
     pub fn zeros(cfg: Config, rank: usize, mask: u8) -> Lora {
-        let dims = cfg.dims();
+        Lora::zeros_dims(cfg.dims(), rank, mask)
+    }
+    /// An all-zero adapter for three layers of the given (inputs, outputs).
+    pub fn zeros_dims(dims: [(usize, usize); 3], rank: usize, mask: u8) -> Lora {
         let mut offs = [(0, 0); 3];
         let mut r = [0usize; 3];
         let mut o = 0;
@@ -234,7 +237,10 @@ impl Lora {
         Lora { rank, mask, r, dims, offs, p: vec![0.0; o] }
     }
     pub fn random(cfg: Config, rank: usize, mask: u8, seed: u64) -> Lora {
-        let mut l = Lora::zeros(cfg, rank, mask);
+        Lora::random_dims(cfg.dims(), rank, mask, seed)
+    }
+    pub fn random_dims(dims: [(usize, usize); 3], rank: usize, mask: u8, seed: u64) -> Lora {
+        let mut l = Lora::zeros_dims(dims, rank, mask);
         let mut rng = Rng(seed | 1);
         for li in 0..3 {
             let (i, _) = l.dims[li];

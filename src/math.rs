@@ -55,6 +55,24 @@ pub fn matvec_acc(w: &[f32], cols: usize, x: &[f32], out: &mut [f32]) {
 
 /// dx[j] += sum_o W[o][j] * dy[o]
 pub fn matvec_t_acc(w: &[f32], cols: usize, dy: &[f32], dx: &mut [f32]) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if use_avx2() {
+            unsafe { return matvec_t_acc_avx2(w, cols, dy, dx) }
+        }
+    }
+    matvec_t_acc_impl(w, cols, dy, dx)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn matvec_t_acc_avx2(w: &[f32], cols: usize, dy: &[f32], dx: &mut [f32]) {
+    matvec_t_acc_impl(w, cols, dy, dx)
+}
+
+// element-wise, so the AVX2 path rounds exactly as the portable one (no fused multiply-add is enabled)
+#[inline(always)]
+fn matvec_t_acc_impl(w: &[f32], cols: usize, dy: &[f32], dx: &mut [f32]) {
     for (&d, row) in dy.iter().zip(w.chunks_exact(cols)) {
         if d != 0.0 {
             for (a, &b) in dx.iter_mut().zip(row) {
@@ -66,6 +84,23 @@ pub fn matvec_t_acc(w: &[f32], cols: usize, dy: &[f32], dx: &mut [f32]) {
 
 /// g[o][j] += dy[o] * x[j]
 pub fn outer_acc(g: &mut [f32], cols: usize, dy: &[f32], x: &[f32]) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if use_avx2() {
+            unsafe { return outer_acc_avx2(g, cols, dy, x) }
+        }
+    }
+    outer_acc_impl(g, cols, dy, x)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn outer_acc_avx2(g: &mut [f32], cols: usize, dy: &[f32], x: &[f32]) {
+    outer_acc_impl(g, cols, dy, x)
+}
+
+#[inline(always)]
+fn outer_acc_impl(g: &mut [f32], cols: usize, dy: &[f32], x: &[f32]) {
     for (&d, row) in dy.iter().zip(g.chunks_exact_mut(cols)) {
         if d != 0.0 {
             for (a, &b) in row.iter_mut().zip(x) {

@@ -3,6 +3,7 @@ use lorapack::gru::*;
 use lorapack::q8::*;
 use lorapack::rec::{is_rec_file, Rec};
 use lorapack::model::*;
+use lorapack::net::Net;
 use lorapack::train::*;
 use std::collections::HashMap;
 use std::path::Path;
@@ -19,12 +20,14 @@ const USAGE: &str = "usage:
       --rate W adds the cost of sending the adapter to its fit (0 = off); --qat B makes the fit aware of B-bit quantization
   lorapack study      <file> --base base.ncb [options of compress]
       one TSV line: size of the best candidate of each kind (base, sent, online, hybrid), each decoded and compared
+      --cache dir keeps finished fits and candidates, so that an interrupted run resumes
   lorapack decompress <in> <out> --base base.ncb
   the --base file selects the model family (detected from its header):
       MLP (NCB1, default)  the shared base of the paper, all of the above
       GRU (NCG1)           recurrent base; compress searches output-layer adapters only (--ranks 0,1,2 --qbits 4,5,6 --epochs 15 --seed)
       int8 (NCQ1)          integer-only base, no adapters; compress --blocks N --threads N (independent blocks coded in parallel)
-      recurrent (NCR1)     integer-only recurrent base (tools/train_rec.py); same options as int8
+      recurrent (NCR1)     integer-only recurrent base (tools/train_rec.py); int8 options, or with --ranks/--online/--hybrid
+                           the adapter modes of the MLP on its last channel mix and output layer
   see docs/recurrent-base.md, docs/int8-gpu.md";
 
 fn parse(args: &[String]) -> (Vec<String>, HashMap<String, String>) {
@@ -147,6 +150,76 @@ fn code_int<M: IntModel>(m: &M, cmd: &str, input: &[u8], out_path: &str, o: &Has
         d
     };
     std::fs::write(out_path, out).map_err(|e| e.to_string())
+}
+
+/// The adapter and online options shared by `compress` and `study`.
+fn enc_opts(o: &HashMap<String, String>, defaults: (&str, &str, usize), verbose: bool) -> Result<EncOpts, String> {
+    let (ranks, qbits, epochs) = defaults;
+    Ok(EncOpts {
+        ranks: list(o, "ranks", ranks),
+        masks: list(o, "masks", "7").into_iter().map(|v| v as u8).collect(),
+        qbits: list(o, "qbits", qbits).into_iter().map(|v| v as u8).collect(),
+        epochs: get(o, "epochs", epochs),
+        batch: get(o, "batch", 128),
+        lr: get(o, "lr", 5e-3),
+        l1: get(o, "l1", 0.0),
+        seed: get(o, "seed", 0),
+        online: parse_online(o.get("online").map_or("", |s| s.as_str()))?,
+        hybrid: parse_online(o.get("hybrid").map_or("", |s| s.as_str()))?,
+        rate: get(o, "rate", 0.0),
+        qat: get(o, "qat", 0),
+        verbose,
+        cache: o.get("cache").map(std::path::PathBuf::from),
+    })
+}
+
+/// compress / decompress with per-file adaptation.
+fn code_adapted<N: Net>(net: &N, cmd: &str, input: &[u8], out_path: &str, o: &HashMap<String, String>) -> Result<(), String> {
+    let t0 = Instant::now();
+    let out = if cmd == "compress" {
+        let c = compress(net, input, &enc_opts(o, ("0,2,4", "4,6,8", 30), true)?);
+        eprintln!(
+            "{} -> {} bytes ({:.3} bits/byte, ratio {:.2}x) in {:.1}s",
+            input.len(),
+            c.len(),
+            c.len() as f64 * 8.0 / input.len().max(1) as f64,
+            input.len() as f64 / c.len() as f64,
+            t0.elapsed().as_secs_f32()
+        );
+        c
+    } else {
+        let d = decompress(net, input)?;
+        let s = t0.elapsed().as_secs_f32();
+        eprintln!("{} -> {} bytes in {:.2}s ({:.0} KB/s)", input.len(), d.len(), s, d.len() as f32 / 1024.0 / s.max(1e-6));
+        d
+    };
+    std::fs::write(out_path, out).map_err(|e| e.to_string())
+}
+
+/// One TSV line: the size of the best candidate of each kind, each decoded and compared.
+fn study<N: Net>(net: &N, file: &str, data: &[u8], o: &HashMap<String, String>) -> Result<(), String> {
+    let eo = enc_opts(o, ("0,1,2", "4,5,6", 8), false)?;
+    let t0 = Instant::now();
+    let all = candidates(net, data, &eo);
+    let search = t0.elapsed().as_secs_f64();
+    // the first online configuration is also reported by itself (the one fixed in advance)
+    let fixed = all.iter().find(|c| c.arm == Arm::Online);
+    let best = |arm| all.iter().filter(move |c| c.arm == arm).min_by_key(|c| c.bytes.len());
+    // the base model's file is stored raw when that is smaller; it is still its candidate
+    let columns = [best(Arm::Base), best(Arm::Sent), fixed, best(Arm::Online), best(Arm::Hybrid)];
+    let mut row = format!("{file}\t{}", data.len());
+    let mut ok = true;
+    for c in &columns {
+        match c {
+            Some(c) => {
+                ok &= decompress(net, &c.bytes).is_ok_and(|d| d == data);
+                row += &format!("\t{}\t{}", c.bytes.len(), c.what.split(':').next().unwrap_or(""));
+            }
+            None => row += "\t\t",
+        }
+    }
+    println!("{row}\t{}\t{search:.1}\t{:.1}", if ok { "ok" } else { "FAIL" }, t0.elapsed().as_secs_f64());
+    Ok(())
 }
 
 fn summarize(names: &[String], sizes: &[usize], bits: &[f64], per_file: bool) -> f64 {
@@ -325,41 +398,11 @@ fn run() -> Result<(), String> {
             let bpath = o.get("base").ok_or("--base required")?;
             let file = pos.get(1).ok_or(USAGE)?;
             let data = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
-            let base = Base::load(bpath)?;
-            let eo = EncOpts {
-                ranks: list(&o, "ranks", "0,1,2"),
-                masks: list(&o, "masks", "7").into_iter().map(|v| v as u8).collect(),
-                qbits: list(&o, "qbits", "4,5,6").into_iter().map(|v| v as u8).collect(),
-                epochs: get(&o, "epochs", 8),
-                batch: get(&o, "batch", 128),
-                lr: get(&o, "lr", 5e-3),
-                l1: get(&o, "l1", 0.0),
-                seed: get(&o, "seed", 0),
-                online: parse_online(o.get("online").map_or("", |s| s.as_str()))?,
-                hybrid: parse_online(o.get("hybrid").map_or("", |s| s.as_str()))?,
-                rate: get(&o, "rate", 0.0),
-                qat: get(&o, "qat", 0),
-                verbose: false,
-            };
-            let t0 = Instant::now();
-            let all = candidates(&base, &data, &eo);
-            let search = t0.elapsed().as_secs_f64();
-            // the first online configuration is also reported by itself (the one fixed in advance)
-            let fixed = all.iter().find(|c| c.arm == Arm::Online);
-            let best = |arm| all.iter().filter(move |c| c.arm == arm).min_by_key(|c| c.bytes.len());
-            let columns = [best(Arm::Base), best(Arm::Sent), fixed, best(Arm::Online), best(Arm::Hybrid)];
-            let mut row = format!("{file}\t{}", data.len());
-            let mut ok = true;
-            for c in &columns {
-                match c {
-                    Some(c) => {
-                        ok &= decompress(&base, &c.bytes).is_ok_and(|d| d == data);
-                        row += &format!("\t{}\t{}", c.bytes.len(), c.what.split(':').next().unwrap_or(""));
-                    }
-                    None => row += "\t\t",
-                }
+            if is_rec_file(bpath) {
+                study(&Rec::load(bpath)?, file, &data, &o)?;
+            } else {
+                study(&Base::load(bpath)?, file, &data, &o)?;
             }
-            println!("{row}\t{}\t{search:.1}\t{:.1}", if ok { "ok" } else { "FAIL" }, t0.elapsed().as_secs_f64());
         }
         "compress" | "decompress" => {
             if pos.len() < 3 {
@@ -397,42 +440,19 @@ fn run() -> Result<(), String> {
                 return code_int(&Q8::load(bpath)?, cmd, &input, &pos[2], &o);
             }
             if is_rec_file(bpath) {
-                return code_int(&Rec::load(bpath)?, cmd, &input, &pos[2], &o);
-            }
-            let base = Base::load(bpath)?;
-            let out = if cmd == "compress" {
-                let eo = EncOpts {
-                    ranks: list(&o, "ranks", "0,2,4"),
-                    masks: list(&o, "masks", "7").into_iter().map(|v| v as u8).collect(),
-                    qbits: list(&o, "qbits", "4,6,8").into_iter().map(|v| v as u8).collect(),
-                    epochs: get(&o, "epochs", 30),
-                    batch: get(&o, "batch", 128),
-                    lr: get(&o, "lr", 5e-3),
-                    l1: get(&o, "l1", 0.0),
-                    seed: get(&o, "seed", 0),
-                    online: parse_online(o.get("online").map_or("", |s| s.as_str()))?,
-                    hybrid: parse_online(o.get("hybrid").map_or("", |s| s.as_str()))?,
-                    rate: get(&o, "rate", 0.0),
-                    qat: get(&o, "qat", 0),
-                    verbose: true,
+                let m = Rec::load(bpath)?;
+                // the adapter modes (2-4) when asked for or found in the file; otherwise the integer coder
+                let adapt = if cmd == "compress" {
+                    ["ranks", "online", "hybrid"].iter().any(|k| o.contains_key(*k))
+                } else {
+                    matches!(input.get(3), Some(2..=4))
                 };
-                let c = compress(&base, &input, &eo);
-                eprintln!(
-                    "{} -> {} bytes ({:.3} bits/byte, ratio {:.2}x) in {:.1}s",
-                    input.len(),
-                    c.len(),
-                    c.len() as f64 * 8.0 / input.len().max(1) as f64,
-                    input.len() as f64 / c.len() as f64,
-                    t0.elapsed().as_secs_f32()
-                );
-                c
-            } else {
-                let d = decompress(&base, &input)?;
-                let s = t0.elapsed().as_secs_f32();
-                eprintln!("{} -> {} bytes in {:.2}s ({:.0} KB/s)", input.len(), d.len(), s, d.len() as f32 / 1024.0 / s.max(1e-6));
-                d
-            };
-            std::fs::write(&pos[2], out).map_err(|e| e.to_string())?;
+                if !adapt {
+                    return code_int(&m, cmd, &input, &pos[2], &o);
+                }
+                return code_adapted(&m, cmd, &input, &pos[2], &o);
+            }
+            return code_adapted(&Base::load(bpath)?, cmd, &input, &pos[2], &o);
         }
         _ => return Err(USAGE.into()),
     }

@@ -517,7 +517,7 @@ pub fn compress_gru(base: &GruBase, data: &[u8], o: &GruEncOpts) -> Vec<u8> {
         let lora = finetune_gru(base, &st, data, &t);
         for &qb in &o.qbits {
             let qz = quantize(&lora, qb);
-            let dq = dequantize(base.lora_cfg(), &qz);
+            let dq = dequantize(base.lora_cfg().dims(), &qz);
             let p = encode_from_states(base, &st, Some(&dq), data);
             let full = pack_gru(base, data, Some((&qz, &dq)), &p);
             let what = format!("rank {rank} mask 4 q{qb}: adapters {} B + payload {} B", full.len() - p.len(), p.len());
@@ -560,7 +560,7 @@ pub fn decompress_gru(base: &GruBase, b: &[u8]) -> Result<Vec<u8>, String> {
                 let ll = get_varint(b, &mut pos)? as usize;
                 let lb = b.get(pos..pos + ll).ok_or("truncated lora")?;
                 pos += ll;
-                Some(decode_lora(cfg, rank, 4, qbits, scales, lb))
+                Some(decode_lora(cfg.dims(), rank, 4, qbits, scales, lb))
             } else {
                 None
             };

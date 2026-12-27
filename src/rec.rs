@@ -13,9 +13,17 @@
 //!     o = clamp((127 h + 2^14) >> 15, -127, 127)             s += mul(Wo o, M) + B
 //!     f = clamp(mul(W1 a(s), M) + B, 0, 127)                 s += mul(W2 f, M) + B
 //!   logits = mul(Wout a(s) + Bout, Mout) + predictor biases  (units of 2^-5 nat)
+//!
+//! Per-file adapters (net.rs, codec.rs) go on the three matrices after the last recurrence: W1 and W2 of the last
+//! channel mix and Wout. That part is then evaluated in f32 with the same weights but without the int8 rounding of its
+//! activations; everything before it stays integer. Nothing after it feeds the recurrent state, so fitting an adapter
+//! needs no back-propagation through time. Without adapters the file is coded by the integer coder alone.
 
-use crate::pred::{unpack, NB, NONE, NP};
-use crate::q8::IntModel;
+use crate::math::{matvec_acc, softmax, sparse_acc};
+use crate::model::{lora_bwd, lora_fwd, Lora};
+use crate::net::Net;
+use crate::pred::{unpack, Predictors, NB, NONE, NP};
+use crate::q8::{compress_q8, context, decompress_q8, IntModel};
 
 pub const MAGIC: &[u8; 4] = b"NCR1";
 const VOCAB: usize = 257;
@@ -59,6 +67,23 @@ pub struct Rec {
     sig: Vec<i32>,
     exp: Vec<u32>,
     fp: u32,
+    head: Head,
+}
+
+/// The adaptable part in floating point. Inputs: x = a(s)/127 (the int8 input of the last channel mix) and the stream
+/// s before it in units of 1.
+#[derive(Default)]
+struct Head {
+    /// f x d
+    w1: Vec<f32>,
+    b1: Vec<f32>,
+    /// the d x f matrix W2, transposed (f x d) for the sparse product
+    w2t: Vec<f32>,
+    b2: Vec<f32>,
+    /// 256 x d
+    wout: Vec<f32>,
+    bout: Vec<f32>,
+    wb: Vec<f32>,
 }
 
 pub struct RecState {
@@ -179,6 +204,29 @@ impl Rec {
         self.wb.iter().chain(&self.sig).for_each(|&x| eat(x as u32));
         self.exp.iter().for_each(|&x| eat(x));
         self.fp = h;
+        self.head = self.float_head();
+    }
+
+    /// The last channel mix and the output layer in real units: the integer formulas with the roundings left out.
+    /// Every entry is a product of an integer by an exact power of two and another integer, rounded once to f32.
+    fn float_head(&self) -> Head {
+        let (d, f) = (self.d, self.f);
+        let y = self.layers.last().expect("at least one layer");
+        const Q30: f64 = (1u64 << 30) as f64;
+        const Q16: f64 = (1u64 << 16) as f64;
+        let w1 = (0..f * d).map(|i| (y.w1[i] as f64 * y.m1[i / d] as f64 / Q30) as f32).collect();
+        let b1 = y.b1.iter().map(|&b| (b as f64 / 127.0) as f32).collect();
+        let mut w2t = vec![0f32; d * f];
+        for r in 0..d {
+            for c in 0..f {
+                w2t[c * d + r] = (y.w2[r * f + c] as f64 * 127.0 * y.m2[r] as f64 / (Q30 * Q16)) as f32;
+            }
+        }
+        let b2 = y.b2.iter().map(|&b| (b as f64 / Q16) as f32).collect();
+        let wout = (0..256 * d).map(|i| (self.wout[i] as f64 * 127.0 * self.mout[i / d] as f64 / (Q30 * 32.0)) as f32).collect();
+        let bout = (0..256).map(|c| (self.bout[c] as f64 * self.mout[c] as f64 / (Q30 * 32.0)) as f32).collect();
+        let wb = self.wb.iter().map(|&w| w as f32 / 32.0).collect();
+        Head { w1, b1, w2t, b2, wout, bout, wb }
     }
 
     pub fn load(path: &str) -> Result<Rec, String> {
@@ -188,7 +236,7 @@ impl Rec {
         }
         let u = |i: usize| u32::from_le_bytes(b[4 + 4 * i..8 + 4 * i].try_into().unwrap()) as usize;
         let (ver, k, de, d, f, l, shift, sbits) = (u(0), u(1), u(2), u(3), u(4), u(5), u(6), u(7));
-        if ver != 1 || shift != 30 || sbits != 16 || k > 64 || de > 256 || d > 4096 || f > 16384 || l > 64 {
+        if ver != 1 || shift != 30 || sbits != 16 || k > 64 || de > 256 || d > 4096 || f > 16384 || l == 0 || l > 64 {
             return Err("unsupported NCR1 parameters".into());
         }
         let mut pos = 36;
@@ -233,7 +281,7 @@ impl Rec {
         if pos != b.len() {
             return Err("model size mismatch".into());
         }
-        let mut m = Rec { k, de, d, f, emb, pemb, bemb, win, mwin, bwin, layers, wout, mout, bout, wb, sig, exp, fp: 0 };
+        let mut m = Rec { k, de, d, f, emb, pemb, bemb, win, mwin, bwin, layers, wout, mout, bout, wb, sig, exp, fp: 0, head: Head::default() };
         m.set_fingerprint();
         Ok(m)
     }
@@ -275,7 +323,7 @@ impl Rec {
         let wb = (0..NP * NB).map(|_| rnd(40) as i32).collect();
         let sig = (-SIG_HALF..=SIG_HALF).map(|i| (32768.0 / (1.0 + (-i as f64 / 64.0).exp())).round() as i32).collect();
         let exp = (0..EXPN).map(|i| (16777216.0 * (-(i as f64) / 32.0).exp()).round() as u32).collect();
-        let mut m = Rec { k, de, d, f, emb, pemb, bemb, win, mwin: vec![1 << 31; d], bwin, layers, wout, mout: vec![1 << 23; 256], bout, wb, sig, exp, fp: 0 };
+        let mut m = Rec { k, de, d, f, emb, pemb, bemb, win, mwin: vec![1 << 31; d], bwin, layers, wout, mout: vec![1 << 23; 256], bout, wb, sig, exp, fp: 0, head: Head::default() };
         m.set_fingerprint();
         m
     }
@@ -312,6 +360,15 @@ impl IntModel for Rec {
     }
 
     fn logits<'a>(&self, st: &'a mut RecState, tok: &[u16], feats: &[u16]) -> &'a [i32] {
+        self.run_trunk(st, tok, feats);
+        self.run_head(st, feats);
+        &st.lg
+    }
+}
+
+impl Rec {
+    /// Everything up to and including the time mix of the last layer: leaves the stream in `st.s` and the states updated.
+    fn run_trunk(&self, st: &mut RecState, tok: &[u16], feats: &[u16]) {
         let (d, de, k, avx) = (self.d, self.de, self.k, use_avx2());
         for slot in 0..self.slots() {
             let (table, row) = if slot < k {
@@ -345,15 +402,26 @@ impl IntModel for Rec {
             g.copy_within(..d, d); // this byte's stream is the previous one of the next byte
             matvec(&y.wo, &st.o, &mut st.acc[..d], avx);
             add_scaled(&mut st.s, &st.acc[..d], &y.mo, &y.bo);
-            // channel mix
-            sat(&st.s, &mut st.a);
-            matvec(&y.w1, &st.a, &mut st.acc[..self.f], avx);
-            for i in 0..self.f {
-                st.ff[i] = (mul(st.acc[i] as i64, y.m1[i]) + y.b1[i]).clamp(0, 127) as i8;
+            if l + 1 < self.layers.len() {
+                self.channel_mix(y, st, avx);
             }
-            matvec(&y.w2, &st.ff, &mut st.acc[..d], avx);
-            add_scaled(&mut st.s, &st.acc[..d], &y.m2, &y.b2);
         }
+    }
+
+    fn channel_mix(&self, y: &Layer, st: &mut RecState, avx: bool) {
+        sat(&st.s, &mut st.a);
+        matvec(&y.w1, &st.a, &mut st.acc[..self.f], avx);
+        for i in 0..self.f {
+            st.ff[i] = (mul(st.acc[i] as i64, y.m1[i]) + y.b1[i]).clamp(0, 127) as i8;
+        }
+        matvec(&y.w2, &st.ff, &mut st.acc[..self.d], avx);
+        add_scaled(&mut st.s, &st.acc[..self.d], &y.m2, &y.b2);
+    }
+
+    /// The last channel mix and the output layer, in integers.
+    fn run_head(&self, st: &mut RecState, feats: &[u16]) {
+        let avx = use_avx2();
+        self.channel_mix(self.layers.last().expect("at least one layer"), st, avx);
         sat(&st.s, &mut st.a);
         matvec(&self.wout, &st.a, &mut st.acc[..256], avx);
         for c in 0..256 {
@@ -365,7 +433,157 @@ impl IntModel for Rec {
                 st.lg[e as usize] += self.wb[m * NB + b as usize];
             }
         }
-        &st.lg
+    }
+}
+
+/// Fixed part of a file being coded with adapters.
+pub struct RecTrunk {
+    state: RecState,
+    preds: Predictors,
+    tok: Vec<u16>,
+    feats: [u16; NP],
+}
+
+pub struct RecWork {
+    x1: Vec<f32>,
+    z1: Vec<f32>,
+    h1: Vec<f32>,
+    z2: Vec<f32>,
+    x3: Vec<f32>,
+    pub lg: Vec<f32>,
+    u: [Vec<f32>; 3],
+    du: Vec<f32>,
+    d1: Vec<f32>,
+    d2: Vec<f32>,
+    d3: Vec<f32>,
+}
+
+/// The record of a byte: the stream before the last channel mix (d values, 16 fraction bits), then the predictor outputs.
+impl Net for Rec {
+    type Elem = i32;
+    type Trunk = RecTrunk;
+    type Work = RecWork;
+
+    fn rec_len(&self) -> usize {
+        self.d + NP
+    }
+    fn lora_dims(&self) -> [(usize, usize); 3] {
+        [(self.d, self.f), (self.f, self.d), (self.d, 256)]
+    }
+    fn fingerprint(&self) -> u32 {
+        self.fp
+    }
+    fn trunk(&self, n: usize) -> RecTrunk {
+        RecTrunk { state: self.state(), preds: Predictors::new(n), tok: vec![0; self.k], feats: [0; NP] }
+    }
+    fn step(&self, tr: &mut RecTrunk, hist: &[u8], rec: &mut [i32]) {
+        tr.preds.predict(hist, &mut tr.feats);
+        context(hist, hist.len(), self.k, &mut tr.tok);
+        self.run_trunk(&mut tr.state, &tr.tok, &tr.feats);
+        for (r, &s) in rec.iter_mut().zip(&tr.state.s) {
+            *r = s.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+        }
+        for (r, &f) in rec[self.d..].iter_mut().zip(&tr.feats) {
+            *r = f as i32;
+        }
+    }
+    fn push(&self, tr: &mut RecTrunk, hist: &[u8]) {
+        tr.preds.update(hist);
+    }
+    fn work(&self, rank: usize) -> RecWork {
+        let (d, f, r) = (self.d, self.f, rank.max(1));
+        let v = |n: usize| vec![0f32; n];
+        RecWork {
+            x1: v(d),
+            z1: v(f),
+            h1: v(f),
+            z2: v(d),
+            x3: v(d),
+            lg: v(256),
+            u: [v(r), v(r), v(r)],
+            du: v(r),
+            d1: v(f),
+            d2: v(d),
+            d3: v(d),
+        }
+    }
+    fn forward<'a>(&self, lora: Option<&Lora>, rec: &[i32], w: &'a mut RecWork) -> &'a [f32] {
+        let (d, h) = (self.d, &self.head);
+        for i in 0..d {
+            let a = ((rec[i] as i64 * 127 + (1 << 17)) >> 18).clamp(-127, 127);
+            w.x1[i] = a as f32 / 127.0;
+        }
+        w.z1.copy_from_slice(&h.b1);
+        matvec_acc(&h.w1, d, &w.x1, &mut w.z1);
+        if let Some(l) = lora {
+            lora_fwd(l, 0, &w.x1, &mut w.u[0], &mut w.z1);
+        }
+        for (o, &z) in w.h1.iter_mut().zip(&w.z1) {
+            *o = z.clamp(0.0, 1.0);
+        }
+        for i in 0..d {
+            w.z2[i] = rec[i] as f32 / 65536.0 + h.b2[i];
+        }
+        sparse_acc(&h.w2t, d, &w.h1, &mut w.z2);
+        if let Some(l) = lora {
+            lora_fwd(l, 1, &w.h1, &mut w.u[1], &mut w.z2);
+        }
+        for (o, &z) in w.x3.iter_mut().zip(&w.z2) {
+            *o = (z * 0.25).clamp(-1.0, 1.0);
+        }
+        w.lg.copy_from_slice(&h.bout);
+        matvec_acc(&h.wout, d, &w.x3, &mut w.lg);
+        if let Some(l) = lora {
+            lora_fwd(l, 2, &w.x3, &mut w.u[2], &mut w.lg);
+        }
+        for m in 0..NP {
+            let (e, b) = unpack(rec[d + m] as u16);
+            if e != NONE {
+                w.lg[e as usize] += h.wb[m * NB + b as usize];
+            }
+        }
+        &w.lg
+    }
+    fn backward(&self, lora: &Lora, _rec: &[i32], target: usize, w: &mut RecWork, g: &mut [f32]) -> f32 {
+        let (d, h) = (self.d, &self.head);
+        let mut dlg = [0f32; 256];
+        dlg.copy_from_slice(&w.lg);
+        softmax(&mut dlg);
+        let loss = -dlg[target].max(1e-30).ln();
+        dlg[target] -= 1.0;
+        let need2 = lora.mask & 3 != 0;
+        let need1 = lora.mask & 1 != 0;
+        if need2 {
+            w.d3.fill(0.0);
+            crate::math::matvec_t_acc(&h.wout, d, &dlg, &mut w.d3);
+        }
+        lora_bwd(lora, 2, &w.x3, &w.u[2], &dlg, g, if need2 { Some(&mut w.d3) } else { None }, &mut w.du);
+        if !need2 {
+            return loss;
+        }
+        for i in 0..d {
+            w.d2[i] = if (w.z2[i] * 0.25).abs() < 1.0 { w.d3[i] * 0.25 } else { 0.0 };
+        }
+        if need1 {
+            w.d1.fill(0.0);
+            matvec_acc(&h.w2t, d, &w.d2, &mut w.d1);
+        }
+        lora_bwd(lora, 1, &w.h1, &w.u[1], &w.d2, g, if need1 { Some(&mut w.d1) } else { None }, &mut w.du);
+        if need1 {
+            for (dv, &z) in w.d1.iter_mut().zip(&w.z1) {
+                if !(z > 0.0 && z < 1.0) {
+                    *dv = 0.0;
+                }
+            }
+            lora_bwd(lora, 0, &w.x1, &w.u[0], &w.d1, g, None, &mut w.du);
+        }
+        loss
+    }
+    fn base_file(&self, data: &[u8], _recs: &[i32]) -> Vec<u8> {
+        compress_q8(self, data, 1, 1)
+    }
+    fn decode_base_file(&self, file: &[u8]) -> Result<Vec<u8>, String> {
+        decompress_q8(self, file, 1)
     }
 }
 
@@ -380,7 +598,7 @@ pub fn is_rec_file(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::q8::{compress_q8, decompress_q8};
+    use crate::codec::{candidates, decompress, Arm, EncOpts, OnlineCfg};
 
     #[test]
     fn roundtrip_with_state() {
@@ -392,6 +610,104 @@ mod tests {
         for nb in [1usize, 3] {
             let c = compress_q8(&m, &data, nb, 2);
             assert_eq!(decompress_q8(&m, &c, 1).unwrap(), data, "{nb} blocks");
+        }
+    }
+
+    /// The float head without adapters is the integer head with the activation rounding left out.
+    #[test]
+    fn float_head_follows_the_integer_head() {
+        let m = Rec::test_model(4, 4, 40, 72, 2, 9);
+        let data = b"a float head and an integer head, the same weights".repeat(3);
+        let mut tr = m.trunk(data.len());
+        let mut rec = vec![0i32; m.rec_len()];
+        let mut w = m.work(1);
+        let mut st = m.state();
+        let mut ctx = vec![0u16; 4];
+        let feats = crate::pred::precompute(&data);
+        let (mut diff, mut spread) = (0f64, 0f64);
+        for t in 0..data.len() {
+            m.step(&mut tr, &data[..t], &mut rec);
+            context(&data, t, 4, &mut ctx);
+            let int: Vec<f64> = m.logits(&mut st, &ctx, &feats[t * NP..(t + 1) * NP]).iter().map(|&v| v as f64 / 32.0).collect();
+            let float = m.forward(None, &rec, &mut w);
+            let mean: f64 = int.iter().sum::<f64>() / 256.0;
+            for c in 0..256 {
+                diff += (float[c] as f64 - int[c]).abs();
+                spread += (int[c] - mean).abs();
+            }
+            m.push(&mut tr, &data[..t + 1]);
+        }
+        assert!(diff < 0.1 * spread, "mean difference {diff}, spread {spread}");
+    }
+
+    #[test]
+    fn adapter_gradient_matches_finite_differences() {
+        let m = Rec::test_model(4, 4, 40, 72, 2, 9);
+        let data = b"gradients of the adapters on the head ".repeat(2);
+        let recs = crate::net::records(&m, &data);
+        let rec = &recs[50 * m.rec_len()..51 * m.rec_len()];
+        let mut lora = Lora::random_dims(m.lora_dims(), 2, 7, 5);
+        let mut rng = crate::math::Rng(3);
+        for v in lora.p.iter_mut() {
+            *v += 0.05 * rng.uni();
+        }
+        let mut w = m.work(2);
+        let mut g = vec![0f32; lora.p.len()];
+        m.forward(Some(&lora), rec, &mut w);
+        m.backward(&lora, rec, 65, &mut w, &mut g);
+        let mut loss = |l: &Lora| {
+            let mut p = m.forward(Some(l), rec, &mut w).to_vec();
+            softmax(&mut p);
+            -p[65].ln()
+        };
+        // the largest gradients of each of the six tensors, where the finite difference is well above the f32 noise
+        for (ti, &(off, len)) in lora.tensors().iter().enumerate() {
+            let mut idx: Vec<usize> = (off..off + len).collect();
+            idx.sort_by(|&a, &b| g[b].abs().total_cmp(&g[a].abs()));
+            let mut good = 0;
+            for &i in &idx[..8] {
+                let mut l = lora.clone();
+                let eps = 2e-3;
+                l.p[i] += eps;
+                let up = loss(&l);
+                l.p[i] -= 2.0 * eps;
+                let down = loss(&l);
+                let num = (up - down) / (2.0 * eps);
+                good += ((num - g[i]).abs() <= 0.05 * num.abs().max(g[i].abs()) + 2e-3) as usize;
+            }
+            assert!(good >= 6, "tensor {ti}: {good} of 8");
+        }
+    }
+
+    #[test]
+    fn every_adapter_arm_roundtrips() {
+        let m = Rec::test_model(4, 4, 40, 72, 2, 9);
+        let mut data = Vec::new();
+        for i in 0..60 {
+            data.extend_from_slice(format!("line {} of the test\n", i % 7).as_bytes());
+        }
+        let o = EncOpts {
+            ranks: vec![0, 2],
+            masks: vec![7, 4],
+            qbits: vec![6],
+            epochs: 2,
+            batch: 64,
+            lr: 5e-3,
+            l1: 0.0,
+            seed: 0,
+            online: vec![OnlineCfg { rank: 2, mask: 7, every: 4, lr: 3e-3 }],
+            hybrid: vec![OnlineCfg { rank: 2, mask: 7, every: 8, lr: 1e-3 }],
+            rate: 1.0,
+            qat: 0,
+            verbose: false,
+            cache: None,
+        };
+        let all = candidates(&m, &data, &o);
+        for arm in [Arm::Base, Arm::Sent, Arm::Online, Arm::Hybrid] {
+            assert!(all.iter().any(|c| c.arm == arm), "{arm:?}");
+        }
+        for c in &all {
+            assert_eq!(decompress(&m, &c.bytes).unwrap(), data, "{}", c.what);
         }
     }
 

@@ -2,6 +2,7 @@
 //! (the deliberate overfit on the file being compressed).
 
 use crate::codec::{dequantize, quantize};
+use crate::net::Net;
 use crate::math::Rng;
 use crate::model::*;
 use crate::pred::{precompute, NP};
@@ -123,33 +124,17 @@ fn cos_pi(f: f64) -> f64 {
     sign * sum
 }
 
-/// Sum of gradients and loss (nats) over `items` = (doc, position). For adapters the split into chunks is fixed,
-/// so the result does not depend on the number of cores; base training splits by core count (one buffer each).
-fn par_grad(
-    base: &Base,
-    lora: Option<&Lora>,
-    want_base: bool,
-    items: &[(u32, u32)],
-    docs: &[Doc],
-    nthreads: usize,
-) -> (Vec<f32>, f64) {
-    let glen = if want_base { base.p.len() } else { lora.unwrap().p.len() };
-    let rank = lora.map_or(1, |l| l.rank);
-    let chunk = if want_base { items.len().div_ceil(nthreads) } else { GRAD_CHUNK };
-    chunked_grad(items, chunk, nthreads, glen, |part, g| {
-        let mut s = Scratch::new(base.cfg, rank);
+/// Sum of base-model gradients and loss (nats) over `items` = (doc, position), one gradient buffer per core.
+fn par_grad(base: &Base, items: &[(u32, u32)], docs: &[Doc], nthreads: usize) -> (Vec<f32>, f64) {
+    chunked_grad(items, items.len().div_ceil(nthreads), nthreads, base.p.len(), |part, g| {
+        let mut s = Scratch::new(base.cfg, 1);
         let mut ctx = vec![0u16; base.cfg.slots()];
         let mut l = 0f64;
         for &(di, t) in part {
             let doc = &docs[di as usize];
             let tt = t as usize;
             make_tokens(&doc.bytes, tt, base.cfg.k, &doc.feats[tt * NP..], &mut ctx);
-            let tgt = doc.bytes[tt] as usize;
-            l += if want_base {
-                backward(base, None, &ctx, tgt, &mut s, Some(&mut *g), None)
-            } else {
-                backward(base, lora, &ctx, tgt, &mut s, None, Some(&mut *g))
-            } as f64;
+            l += backward(base, None, &ctx, doc.bytes[tt] as usize, &mut s, Some(&mut *g), None) as f64;
         }
         l
     })
@@ -224,7 +209,7 @@ pub fn train_base(docs: &[Doc], val: &[Doc], o: &BaseOpts) -> Base {
     let (mut acc, mut cnt) = (0f64, 0usize);
     for step in 0..o.steps {
         let batch: Vec<(u32, u32)> = (0..o.batch).map(|_| idx[rng.below(idx.len())]).collect();
-        let (mut g, l) = par_grad(&base, None, true, &batch, docs, nt);
+        let (mut g, l) = par_grad(&base, &batch, docs, nt);
         let inv = 1.0 / o.batch as f32;
         for v in g.iter_mut() {
             *v *= inv;
@@ -282,11 +267,29 @@ fn shrink_for_rate(adam: &Adam, p: &mut [f32], lora: &Lora, lr: f32, scale: f32)
     }
 }
 
+/// Sum of the adapter gradients and of the loss (nats) over the byte positions in `items`. The split into chunks is
+/// fixed, so the result does not depend on the number of cores.
+fn adapter_grad<N: Net>(net: &N, lora: &Lora, recs: &[N::Elem], data: &[u8], items: &[u32], nthreads: usize) -> (Vec<f32>, f64) {
+    let width = net.rec_len();
+    chunked_grad(items, GRAD_CHUNK, nthreads, lora.p.len(), |part, g| {
+        let mut w = net.work(lora.rank);
+        let mut l = 0f64;
+        for &t in part {
+            let t = t as usize;
+            let rec = &recs[t * width..(t + 1) * width];
+            net.forward(Some(lora), rec, &mut w);
+            l += net.backward(lora, rec, data[t] as usize, &mut w, g) as f64;
+        }
+        l
+    })
+}
+
 /// Overfit LoRA adapters (base frozen) to `data`. Returns the adapters (f32).
-pub fn finetune(base: &Base, data: &[u8], o: &TuneOpts) -> Lora {
-    let mut lora = Lora::random(base.cfg, o.rank, o.mask, o.seed);
-    let docs = vec![Doc::new(data.to_vec())];
-    let mut idx: Vec<(u32, u32)> = (0..data.len() as u32).map(|t| (0, t)).collect();
+/// `recs` are the records of `net::records(net, data)`.
+pub fn finetune<N: Net>(net: &N, data: &[u8], recs: &[N::Elem], o: &TuneOpts) -> Lora {
+    let dims = net.lora_dims();
+    let mut lora = Lora::random_dims(dims, o.rank, o.mask, o.seed);
+    let mut idx: Vec<u32> = (0..data.len() as u32).collect();
     let batch = o.batch.min(idx.len()).max(1);
     let steps_per_epoch = idx.len().div_ceil(batch);
     let total = steps_per_epoch * o.epochs;
@@ -301,8 +304,8 @@ pub fn finetune(base: &Base, data: &[u8], o: &TuneOpts) -> Lora {
         }
         let mut eloss = 0f64;
         for b in idx.chunks(batch) {
-            let quantized = (o.qat > 0 && 2 * step >= total).then(|| dequantize(base.cfg, &quantize(&lora, o.qat)));
-            let (mut g, l) = par_grad(base, Some(quantized.as_ref().unwrap_or(&lora)), false, b, &docs, nt);
+            let quantized = (o.qat > 0 && 2 * step >= total).then(|| dequantize(dims, &quantize(&lora, o.qat)));
+            let (mut g, l) = adapter_grad(net, quantized.as_ref().unwrap_or(&lora), recs, data, b, nt);
             let inv = 1.0 / b.len() as f32;
             for (gv, &pv) in g.iter_mut().zip(&lora.p) {
                 *gv = *gv * inv + o.l1 * pv.signum() * (pv != 0.0) as i32 as f32;
@@ -385,10 +388,11 @@ mod tests {
         for v in lora.p.iter_mut() {
             *v += 0.3 * rng.uni();
         }
-        let docs = vec![Doc::new(b"the quick brown fox jumps over the lazy dog. ".repeat(8))];
-        let items: Vec<(u32, u32)> = (0..256).map(|t| (0, (t * 7 % 360) as u32)).collect();
+        let doc = b"the quick brown fox jumps over the lazy dog. ".repeat(8);
+        let recs = crate::net::records(&base, &doc);
+        let items: Vec<u32> = (0..256).map(|t| (t * 7 % 360) as u32).collect();
         let bits = |n| {
-            let (g, l) = par_grad(&base, Some(&lora), false, &items, &docs, n);
+            let (g, l) = adapter_grad(&base, &lora, &recs, &doc, &items, n);
             (g.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), l.to_bits())
         };
         let one = bits(1);
