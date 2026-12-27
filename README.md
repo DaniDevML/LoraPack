@@ -70,6 +70,10 @@ Full per-file numbers, including every baseline, are in [`bench/results/`](bench
   2.255, the one fixed online setting 2.309, the base model alone 2.878 and PPMd 2.273. Which is smallest depends on the file: online under 50 KB
   and on text-like files, the hybrid from 50 to 600 KB, the sent adapter on large binary files. In distribution every mode is worth about 1% or less.
   One seed per mode. Tables: the paper, and `bench/results_fair/test.tsv` (`bench/run_fair.sh`, `bench/study_table.py`).
+- **Long files that no earlier run had coded.** On everything after the first MiB of each Silesia file (199 MB in files of 4–50 MB) the base model
+  gives 3.052 bits per byte, online adaptation with its fixed setting 2.060, and PPMd 1.768, which is smaller on all 12 files (on the text ones
+  online is 6.5% larger). So the advantage over PPMd on text does not carry over from the first 1–2 MiB to long files. The adapter search was not
+  run on these. Rows: `bench/results_unseen/` (`bench/run_unseen.sh`, `bench/unseen_table.py`).
 - **Seeds.** With the first run's settings the totals over three seeds are stable on text (the search varies by 0.40% on the text-like corpus files
   and 0.03% on enwik8, online adaptation by 0.04%), less so for the search on binary files (2.75% in total; `kennedy.xls` takes 80,547 to 133,800
   bytes).
@@ -92,7 +96,8 @@ Full per-file numbers, including every baseline, are in [`bench/results/`](bench
 - **Some overlap with training remains** in the in-distribution suites (5–6% of 32-byte windows for enwik8 and Python, mostly boilerplate).
   Three test and seven validation Python files that shared more than 20% of their windows with training files were removed first. The benchmark
   corpora overlap by under 0.2%. See `bench/results/overlap_*.tsv`.
-- **Silesia is truncated** to the first 1 MiB of each file (neural decoding of 211 MB is impractical), and the Canterbury and Calgary archives
+- **Silesia is split.** The main tables use the first 1 MiB of each file (neural coding of 211 MB is slow); the rest was scored separately, above.
+  The Canterbury and Calgary archives
   came from the Internet Archive's copy because the corpus site was down (member sizes verified).
 - **Speed.** Decoding is about 76 KB/s on one core of an Intel i7-8700 (slower on binary data and in online mode). Compression with the
   adapter search takes minutes per MB.

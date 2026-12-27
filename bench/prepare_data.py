@@ -195,7 +195,9 @@ def main(root):
     with zipfile.ZipFile(paths["silesia"]) as z:
         for nm in sorted(z.namelist()):
             assert safe_name(nm)
-            put(root, "test", "silesia1m", nm + ".1m", z.read(nm)[:1 << 20])
+            data = z.read(nm)
+            put(root, "test", "silesia1m", nm + ".1m", data[:1 << 20])
+            put(root, "test_rest", "silesia_rest", nm + ".rest", data[1 << 20:])  # bench/run_unseen.sh
 
     with open(os.path.join(root, "manifest.json"), "w") as f:
         json.dump(manifest, f, indent=1, sort_keys=True)

@@ -38,8 +38,8 @@ On held-out text and code from its training sources, the output is about a fifth
 general-purpose compressor, and the gain comes from the shared model: adaptation adds about 1\% or less. On files unlike
 the training data adaptation pays, and which kind is smallest depends on the file: learning while coding on small files
 and on text, sending an adapter fitted with a rate term on large binary files. The advantage does not survive a per-file
-choice among general-purpose compressors on the classic corpora, does not extend to binary data, and on no test set
-repays the size of the shared model.
+choice among general-purpose compressors on the classic corpora, does not extend to binary data or to unseen files of
+several megabytes, and on no test set repays the size of the shared model.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -67,7 +67,7 @@ equally clear: the parameters must be transmitted, so the relevant quantity is t
 
 We ask a narrow, empirical question: \textbf{given a shared base model, when does it pay to adapt it to one file, and should the adaptation be transmitted or learned while coding?} In minimum-description-length terms the first is a two-part code and the second a prequential code~\cite{rissanen,rissanen84,grunwald}. We answer it with low-rank adapters~\cite{lora} on a byte-level network that mixes 13 adaptive context predictors, using the same base model, coder, files and cost accounting for both (Figure~\ref{fig:overview}). All sizes count every byte the decoder needs for a file apart from the shared base model (Section~\ref{sec:modelcost}).
 
-\textbf{Findings.} (i) On data like the training data, the shared model, not per-file adaptation, accounts for the gain over general-purpose compressors (Section~\ref{sec:adapters}). (ii) Adaptation pays on files the model fits badly. At equal budgets, online adaptation is smaller on small files and on text-like files, a sent adapter on large binary files, and online adaptation started from a sent adapter gives the smallest total between 50 and 600\,KB (Section~\ref{sec:onlineresults}). (iii) Against the best baseline of each file, and with the model charged, the advantage is confined to text in large volumes (Sections~\ref{sec:main} and~\ref{sec:modelcost}). The implementation is from scratch in Rust, and the protocol uses public data, a held-out test, a contamination check and round-trip verification of every output. None of the parts is new; Section~\ref{sec:related} says what is.
+\textbf{Findings.} (i) On data like the training data, the shared model, not per-file adaptation, accounts for the gain over general-purpose compressors (Section~\ref{sec:adapters}). (ii) Adaptation pays on files the model fits badly. At equal budgets, online adaptation is smaller on small files and on text-like files, a sent adapter on large binary files, and online adaptation started from a sent adapter gives the smallest total between 50 and 600\,KB (Section~\ref{sec:onlineresults}). (iii) Against the best baseline of each file the advantage is confined to text in files of up to about 1\,MiB, and it repays the model only in large volumes (Sections~\ref{sec:main} to~\ref{sec:modelcost}). The implementation is from scratch in Rust, and the protocol uses public data, a held-out test, a contamination check and round-trip verification of every output. None of the parts is new; Section~\ref{sec:related} says what is.
 
 \begin{figure*}[!t]
 \centering
@@ -177,7 +177,7 @@ confidence. The thirteenth is a \textbf{match model} that follows the most recen
 comparison up to 400 bytes) and proposes the byte that followed it; its confidence is a bucket of the match length.
 
 All predictor state is integer arithmetic and therefore exactly reproducible. Predictor tables are sized from the file length, which the decoder
-knows from the header.
+knows from the header, between $2^{12}$ and $2^{22}$ entries each.
 
 \subsection{Low-rank adapters and their search}
 For a layer with weights $W$ and input $x$, the adapted output is $Wx + B(Ax)$ with $A\in\mathbb{R}^{r\times d_\mathrm{in}}$ and
@@ -270,6 +270,7 @@ Test  & enwik8, bytes 95--100\,M                  & 5 & 5.0\,M \\
       & Canterbury corpus~\cite{canterbury}        & 11 & 2.81\,M \\
       & Calgary corpus~\cite{calgary} (14 files)    & 14 & 3.14\,M \\
       & Silesia corpus~\cite{silesia}, first 1\,MiB of each file & 12 & 12.6\,M \\
+      & Silesia, the rest of each file (scored last) & 12 & 199.4\,M \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -305,7 +306,7 @@ have been reused since is set out in Section~\ref{sec:limits}.
 gzip, bzip2, xz, plain zstd and Brotli (which ships a built-in dictionary of web text) have different or no priors. To include baselines with a
 shared prior trained on \emph{the same data}, we trained two zstd dictionaries on the full training split (\tool{zstd -{}-train-fastcover}): the
 default 110\,KB (``zstd+d'') and one of 2.17\,MB (``zstd+D''), the size of the first, 543k-parameter version of the model. The final model is 5.27\,MB, so even the larger
-dictionary is 2.4 times smaller than the prior it is compared with; we did not train a size-matched dictionary. PPMd is 7-Zip 26.04 (-m0=PPMd -mx=9) run on each file; its sizes are 7z archives and include about 32 bytes of container per file. Its order is not tuned per file (\tool{-mx=9} selects order 32, a poor choice for small files), and container headers are not subtracted from any baseline; both matter where an output is a few hundred bytes. zstd runs at its strongest setting, \tool{-{}-ultra -22} (the level-19 setting of the first run, written with -{}-ultra, was not the strongest); the dictionaries are used at the same level. Published figures for context-mixing compressors are in Section~\ref{sec:published}.
+dictionary is 2.4 times smaller than the prior it is compared with; we did not train a size-matched dictionary. PPMd is 7-Zip 26.04 (-m0=PPMd -mx=9) run on each file; its sizes are 7z archives and include about 32 bytes of container per file. Its order is not tuned per file (\tool{-mx=9} selects order 32, a poor choice for small files), and container headers are not subtracted from any baseline (the files of Section~\ref{sec:unseen} used 7-Zip 24.07, which gives the same size on \tool{bib}); both matter where an output is a few hundred bytes. zstd runs at its strongest setting, \tool{-{}-ultra -22} (the level-19 setting of the first run, written with -{}-ultra, was not the strongest); the dictionaries are used at the same level. Published figures for context-mixing compressors are in Section~\ref{sec:published}.
 
 %% ------------------------------------------------------------------
 \section{Model and Settings: Validation}\label{sec:valsel}
@@ -530,6 +531,47 @@ wins; above it, a baseline is smaller. Of the 18 dots above the line in the thre
 \label{fig:ratio}
 \end{figure}
 
+\subsection{Files no earlier run had coded}\label{sec:unseen}
+The test files above had been coded before the mode comparison was designed (Section~\ref{sec:limits}). The rest of
+Silesia, everything after the first MiB of each file (199.4\,MB in files of 4--50\,MB), had not been coded by any run; we
+scored it last, with every setting already fixed. Like the first MiB it is unlike the training data, which shares 0.34\%
+of its 32-byte windows (at most 2.9\%, \tool{samba}). On the second MiB of each file, a sample fixed by position, all arms
+of Section~\ref{sec:onlineresults} were run with their grids. On the whole rest, where the searches would take too long,
+we ran the eight baselines, the base model alone and online adaptation with the configuration fixed in advance (rank 1,
+one step per 8 bytes, learning rate 0.001). Every output was decoded and compared.
+
+\begin{table*}[!t]
+\centering
+\caption{Bits per byte on three parts of the 12 Silesia files (best per row in bold). The second MiB and the rest had not
+been coded before; ``---'' marks arms not run. ``Best per file'' is the smallest of the eight baselines for each file,
+plus one byte to name it.}
+\label{tab:unseensets}
+\small
+\input{generated/tab_unseen_sets.tex}
+\end{table*}
+
+The second MiB repeats the first (Table~\ref{tab:unseensets}): the two-part arm is the smallest adaptive arm in total,
+and PPMd is smaller still because of the binary files. On the five text files every adaptive arm is smaller than PPMd,
+online search by 7.9\% and the fixed online setting by 5.9\% (3.1\% on their first MiB).
+
+\begin{table}[!t]
+\centering
+\caption{Everything after the first MiB of each Silesia file, in bits per byte (best per row in bold). ``Base'': the model
+alone; ``Online'': the fixed configuration.}
+\label{tab:unseen}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\input{generated/tab_unseen.tex}
+\end{table}
+
+On the whole rest the picture changes (Table~\ref{tab:unseen}). Online adaptation takes the base model from 3.052 to 2.060
+bits per byte, but PPMd needs 1.768 and is smaller on all 12 files: in total the online output is 16.5\% larger (95\%
+interval 10.8--20.5\%), 6.5\% larger on the text files and 21\% on the binary ones. The advantage over PPMd on text that
+the first and second MiB show does not carry over to the remainders of the same files. On long files PPMd learns the
+file's statistics from the file itself, and a shared prior is worth less. Our predictors are also not built for this
+length: their tables stop growing at $2^{22}$ entries, so old contexts are overwritten. We did not test how much of the
+gap this explains, or whether another adaptation setting would close it.
+
 \subsection{The cost of the shared model}\label{sec:modelcost}
 The tables above do not charge the 5.27\,MB model. That is usual for a prior that is distributed once, but the Large Text Compression Benchmark counts the decompressor~\cite{mahoney_ltcb}, and a receiver needs the model before the first file. Table~\ref{tab:size} charges it once per set and gives the volume of data of the same mix at which the saving over a reference repays it. The model is counted as distributed, in 32-bit floats; \tool{xz} shrinks it only to 4.87\,MB, and we did not test a smaller number format. Against the best single baseline, about 78\,MB of web text, 109\,MB of enwik8 or 123\,MB of Python repay it. Canterbury-like data would need about 450\,MB and Calgary-like data about 2.4\,GB, and against the best baseline of each file, neither corpus nor binary data ever repays it. No test set here is large enough: the 5\,MB enwik8 split plus the model is larger than the raw 5\,MB.
 
@@ -568,7 +610,7 @@ Timings were measured one process at a time on the machine of Section~\ref{sec:s
 \section{Discussion}
 
 \textbf{What the data support.} A small shared model that combines a neural mixer with adaptive history predictors compresses text and code from its training distribution 19--22\% better than the best of eight general-purpose baselines,
-including dictionaries trained on the same data and PPMd. On text from other sources it is 5--7\% smaller than the best baseline of each file once it adapts (5.1\% with the main run's sent adapters, 6.6\% with online search). It does not transfer to binary data, it does not repay its own size on any of the test sets, and the published results of PAQ-family compressors and cmix (Table~\ref{tab:published}) are much smaller than everything measured here on Calgary and Canterbury.
+including dictionaries trained on the same data and PPMd. On text from other sources it is 5--7\% smaller than the best baseline of each file once it adapts (5.1\% with the main run's sent adapters, 6.6\% with online search). These are results for files of about 1\,MiB or less: on the 4--50\,MB remainders of the Silesia files PPMd is smaller (Section~\ref{sec:unseen}). It does not transfer to binary data, it does not repay its own size on any of the test sets, and the published results of PAQ-family compressors and cmix (Table~\ref{tab:published}) are much smaller than everything measured here on Calgary and Canterbury.
 
 \textbf{When adaptation pays.} In distribution it is worth about 1\% or less; on text unlike the training data up to
 40\% per file, and on binary data it takes the output from poor to merely worse than the baselines. The effect is
@@ -624,9 +666,10 @@ or integer networks.
 \item \textbf{Test data from the training sources.} The in-distribution suites are held-out parts of the training datasets,
 disjoint by file and byte range; they still share boilerplate with it, and near-duplicates below our 20\% threshold may
 remain.
-\item \textbf{Truncated Silesia files and a mirrored Canterbury archive.} Silesia was used as the first 1\,MiB of each
-file, because neural decoding of 211\,MB is slow; the Canterbury and Calgary archives were fetched from an Internet
-Archive copy.
+\item \textbf{Split Silesia files and a mirrored Canterbury archive.} The main comparisons use the first 1\,MiB of each
+Silesia file, because neural coding of 211\,MB is slow. The rest was coded with the base model and one online setting
+only (Section~\ref{sec:unseen}): no adapter was sent or searched for on it. The Canterbury and Calgary archives were
+fetched from an Internet Archive copy.
 \item \textbf{Cross-machine decoding is tested narrowly} (Section~\ref{sec:det}); the benchmark files themselves were
 decoded on one machine only.
 \end{enumerate}
@@ -636,15 +679,16 @@ For a shared neural model with context predictors, per-file adaptation pays when
 At equal budgets, learning the adapter while coding is smaller on small files and on text, sending a rate-fitted adapter
 is smaller on large binary files, and continuing a sent adapter online is best in between. On data like the training data
 the shared model does the work, and adaptation adds about 1\% or less. The advantage over general-purpose compressors is
-real for text in large volumes; it does not survive a per-file choice among those compressors on the classic corpora,
-does not extend to binary data, and does not reach the published results of PAQ8 and cmix. The next steps that would
+real for text in files of up to about 1\,MiB; it does not survive a per-file choice among those compressors on the classic
+corpora, does not extend to binary data or to the long unseen remainders of Silesia, and does not reach the published
+results of PAQ8 and cmix. The next steps that would
 change these conclusions are a broader training mix, adaptation that changes
 more than a rank-1 or rank-2 correction, and running the strongest compressors on the same files.
 
 \section*{Reproducibility and Data Availability}
 Source code (GPL-3.0-or-later), the benchmark scripts and the raw per-file results are available at \url{https://github.com/DaniDevML/LoraPack} (\tool{src/}, \tool{tools/}, \tool{bench/}, \tool{bench/results/}). All data is public: \tool{bench/prepare\_data.py} downloads and
 splits it, \tool{examples/overlap.rs} and \tool{bench/drop\_near\_duplicates.py} apply the contamination filter, \tool{lorapack export-feats} and \tool{tools/gpu\_train.py} train the model, and \tool{bench/run\_all.sh}, \tool{bench/bench\_online.sh} and \tool{bench/make\_tables.py} run the test and
-build the tables; \tool{bench/run\_fair.sh} and \tool{bench/study\_table.py} run and tabulate the mode comparison (results in \tool{bench/results\_fair/}); \tool{bench/seed\_study.py} repeats both adaptation modes of the main run with further seeds (online seeds need the crate's \tool{seed-study} feature), \tool{bench/run\_seeds.sh}, \tool{bench/score\_seeds.sh} and \tool{bench/seed\_table.py} train, score and tabulate further training seeds of the base models (results and model hashes in \tool{bench/results\_seeds/}; those six models are not published), and \tool{bench/speed.sh} measures speed (logs in \tool{bench/results\_speed/}). The trained base model is published as a GitHub release (\tool{base-v1}, SHA-256 in \tool{bench/results/base\_sha256.txt}) under the Apache License 2.0 (the source code is GPL-3.0-or-later) and a continuous-integration workflow (\tool{.github/workflows/ci.yml}) runs the unit tests on four platforms and the cross-machine decoding test with that model.
+build the tables; \tool{bench/run\_fair.sh} and \tool{bench/study\_table.py} run and tabulate the mode comparison (results in \tool{bench/results\_fair/}); \tool{bench/run\_unseen.sh} and \tool{bench/unseen\_table.py} do the same for the files of Section~\ref{sec:unseen} (\tool{bench/results\_unseen/}); \tool{bench/seed\_study.py} repeats both adaptation modes of the main run with further seeds (online seeds need the crate's \tool{seed-study} feature), \tool{bench/run\_seeds.sh}, \tool{bench/score\_seeds.sh} and \tool{bench/seed\_table.py} train, score and tabulate further training seeds of the base models (results and model hashes in \tool{bench/results\_seeds/}; those six models are not published), and \tool{bench/speed.sh} measures speed (logs in \tool{bench/results\_speed/}). The trained base model is published as a GitHub release (\tool{base-v1}, SHA-256 in \tool{bench/results/base\_sha256.txt}) under the Apache License 2.0 (the source code is GPL-3.0-or-later) and a continuous-integration workflow (\tool{.github/workflows/ci.yml}) runs the unit tests on four platforms and the cross-machine decoding test with that model.
 The GRU, int8 and integer recurrent models and the two zstd dictionaries are published in the release \tool{variants-v1} (SHA-256 in \tool{bench/variants\_sha256.txt}). The dataset revisions are pinned, every download is checked against a recorded SHA-256, and the hashes of the training files are in the repository. The adapter search splits and sums its gradients in a fixed order, so it gives the same bytes on any number of cores; the integration workflow repeats it on each platform and compares.
 The configuration is given in Appendix~\ref{app:config}.
 

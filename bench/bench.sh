@@ -33,10 +33,10 @@ die() { echo "bench.sh: $*" >&2; exit 1; }
 # size in bytes of a command's stdout; a failing command is an error, not a size of 0
 bsize() { local n; n=$("$@" | wc -c) || return 1; echo "$n" | tr -d ' '; }
 fsize() { wc -c < "$1" | tr -d ' '; }
-# native Windows programs (7zr.exe) need Windows paths; elsewhere the path is used as is
+# native Windows programs (7z.exe) need Windows paths; elsewhere the path is used as is
 wpath() { if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else echo "$1"; fi; }
 
-sevenz=""; for c in 7zr 7z 7za; do command -v "$c" >/dev/null 2>&1 && { sevenz=$c; break; }; done
+sevenz=""; for c in 7z 7za; do command -v "$c" >/dev/null 2>&1 && { sevenz=$c; break; }; done
 
 printf "suite\tfile\traw\tgzip\tbzip2\txz\tzstd\tzstd_dict_small\tzstd_dict_large\tbrotli\tppmd\tlp_base\tlp_base_uncapped\tlp_best\tok\tt_compress\tt_decompress\n" > "$out"
 

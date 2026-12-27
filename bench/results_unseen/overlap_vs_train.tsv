@@ -1,0 +1,26 @@
+silesia_2ndmib/dickens.2m	1048545	0.03%
+silesia_2ndmib/mozilla.2m	1048545	0.00%
+silesia_2ndmib/mr.2m	1048545	0.00%
+silesia_2ndmib/nci.2m	1048545	0.00%
+silesia_2ndmib/ooffice.2m	1048545	0.00%
+silesia_2ndmib/osdb.2m	1048545	0.00%
+silesia_2ndmib/reymont.2m	1048545	0.00%
+silesia_2ndmib/samba.2m	1048545	0.14%
+silesia_2ndmib/sao.2m	1048545	0.00%
+silesia_2ndmib/webster.2m	1048545	0.01%
+silesia_2ndmib/x-ray.2m	1048545	0.00%
+silesia_2ndmib/xml.2m	1048545	0.09%
+silesia_rest/dickens.rest	9143839	0.02%
+silesia_rest/mozilla.rest	50171873	0.13%
+silesia_rest/mr.rest	8921957	0.00%
+silesia_rest/nci.rest	32504838	0.00%
+silesia_rest/ooffice.rest	5103585	0.00%
+silesia_rest/osdb.rest	9037077	0.00%
+silesia_rest/reymont.rest	5578595	0.03%
+silesia_rest/samba.rest	20557793	2.92%
+silesia_rest/sao.rest	6203337	0.00%
+silesia_rest/webster.rest	40410096	0.01%
+silesia_rest/x-ray.rest	7425633	0.00%
+silesia_rest/xml.rest	4296673	0.09%
+SUITE	silesia_2ndmib	12582540	0.02%
+SUITE	silesia_rest	199355296	0.34%

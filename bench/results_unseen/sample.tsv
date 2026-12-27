@@ -1,0 +1,13 @@
+suite	file	raw	base	two_part	online_fixed	online	hybrid	sent_config	online_config	hybrid_config	seconds
+silesia_2ndmib	dickens.2m	1048576	291320	254580	256112	254112	253774	rank 2 mask 7 q6	online rank 2 mask 7 every 8 lr 0.001	hybrid rank 1 mask 7 every 32 lr 0.0003	10460.2
+silesia_2ndmib	mozilla.2m	1048576	993697	953986	964991	957993	952907	rank 2 mask 7 q6	online rank 2 mask 7 every 8 lr 0.001	hybrid rank 1 mask 7 every 32 lr 0.0003	5269.9
+silesia_2ndmib	mr.2m	1048576	441909	274249	286204	286204	270589	rank 2 mask 7 q6	online rank 1 mask 7 every 8 lr 0.001	hybrid rank 1 mask 7 every 32 lr 0.0003	25252.2
+silesia_2ndmib	nci.2m	1048576	72235	62887	57477	54744	57142	rank 2 mask 7 q5	online rank 2 mask 7 every 8 lr 0.001	hybrid rank 1 mask 7 every 8 lr 0.001	26173.4
+silesia_2ndmib	ooffice.2m	1048576	847424	627851	626477	611358	602973	rank 1 mask 7 q6	online rank 2 mask 7 every 8 lr 0.003	hybrid rank 1 mask 7 every 8 lr 0.001	3384.3
+silesia_2ndmib	osdb.2m	1048576	511687	321464	365666	344738	334564	rank 2 mask 7 q6	online rank 2 mask 7 every 8 lr 0.001	hybrid rank 1 mask 7 every 32 lr 0.0003	10502.6
+silesia_2ndmib	reymont.2m	1048576	298259	212043	215731	204373	213365	rank 2 mask 7 q6	online rank 2 mask 7 every 8 lr 0.001	hybrid rank 1 mask 7 every 8 lr 0.001	25056.3
+silesia_2ndmib	samba.2m	1048576	178144	150293	153694	150771	152419	rank 2 mask 7 q6	online rank 2 mask 7 every 8 lr 0.001	hybrid rank 1 mask 7 every 32 lr 0.001	8616.9
+silesia_2ndmib	sao.2m	1048576	973796	803352	827445	813647	811180	rank 2 mask 7 q6	online rank 2 mask 7 every 8 lr 0.003	hybrid rank 1 mask 7 every 8 lr 0.001	3750.8
+silesia_2ndmib	webster.2m	1048576	252774	189415	201558	196911	195233	rank 2 mask 7 q6	online rank 2 mask 7 every 8 lr 0.001	hybrid rank 1 mask 7 every 32 lr 0.0003	14376.4
+silesia_2ndmib	x-ray.2m	1048576	812103	513376	587622	545252	559894	rank 2 mask 7 q6	online rank 2 mask 7 every 8 lr 0.001	hybrid rank 1 mask 7 every 32 lr 0.0003	15712.9
+silesia_2ndmib	xml.2m	1048576	115999	82894	83073	79434	83196	rank 2 mask 7 q6	online rank 2 mask 7 every 8 lr 0.001	hybrid rank 1 mask 7 every 8 lr 0.001	18779.9
