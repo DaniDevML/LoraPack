@@ -504,6 +504,8 @@ pub struct EncOpts {
     pub online: Vec<OnlineCfg>,
     /// hybrid candidates: the transmitted adapter of that rank and mask, adapted further while coding
     pub hybrid: Vec<OnlineCfg>,
+    /// step size and rate weight of the adapters the hybrid starts from, if they are not those of the sent ones
+    pub hybrid_fit: Option<(f32, f32)>,
     /// rate term and quantization-aware bits of the adapter fit (see `TuneOpts`)
     pub rate: f32,
     pub qat: u8,
@@ -571,20 +573,20 @@ pub fn candidates<N: Net>(net: &N, data: &[u8], o: &EncOpts) -> Vec<Candidate> {
     let dims = net.lora_dims();
     let dir = o.cache.as_deref();
     let recs = records(net, data);
-    let fit = |rank: usize, mask: u8| {
+    let fit = |rank: usize, mask: u8, (lr, rate): (f32, f32)| {
         let t = TuneOpts {
             rank,
             mask,
             epochs: o.epochs,
             batch: o.batch,
-            lr: o.lr,
+            lr,
             l1: o.l1,
             seed: 1234 + rank as u64 + 1000 * o.seed,
             verbose: o.verbose,
-            rate: o.rate,
+            rate,
             qat: o.qat,
         };
-        let b = cached(dir, &format!("fit-{rank}-{mask}"), || {
+        let b = cached(dir, &format!("fit-{rank}-{mask}-{lr}-{rate}"), || {
             finetune(net, data, &recs, &t).p.iter().flat_map(|v| v.to_le_bytes()).collect()
         });
         let mut l = Lora::zeros_dims(dims, rank, mask);
@@ -602,7 +604,7 @@ pub fn candidates<N: Net>(net: &N, data: &[u8], o: &EncOpts) -> Vec<Candidate> {
             continue;
         }
         for &mask in &o.masks {
-            let lora = fit(rank, mask);
+            let lora = fit(rank, mask, (o.lr, o.rate));
             let mut best: Option<(usize, Quantized, Lora)> = None;
             for &qb in &o.qbits {
                 let qz = quantize(&lora, qb);
@@ -631,14 +633,16 @@ pub fn candidates<N: Net>(net: &N, data: &[u8], o: &EncOpts) -> Vec<Candidate> {
         });
         add(Arm::Online, what, full);
     }
+    let how = o.hybrid_fit.unwrap_or((o.lr, o.rate));
+    let mut start = if o.hybrid_fit.is_none() { sent } else { Vec::new() };
     for c in &o.hybrid {
-        if !sent.iter().any(|s| s.0 == c.rank && s.1 == c.mask) {
+        if !start.iter().any(|s| s.0 == c.rank && s.1 == c.mask) {
             let qb = o.qbits.last().copied().unwrap_or(6);
-            let qz = quantize(&fit(c.rank, c.mask), qb);
+            let qz = quantize(&fit(c.rank, c.mask, how), qb);
             let dq = dequantize(dims, &qz);
-            sent.push((c.rank, c.mask, usize::MAX, qz, dq));
+            start.push((c.rank, c.mask, usize::MAX, qz, dq));
         }
-        let (_, _, _, qz, dq) = sent.iter().find(|s| s.0 == c.rank && s.1 == c.mask).unwrap();
+        let (_, _, _, qz, dq) = start.iter().find(|s| s.0 == c.rank && s.1 == c.mask).unwrap();
         let what = format!("hybrid rank {} mask {} every {} lr {}", c.rank, c.mask, c.every, c.lr);
         let name = format!("hybrid-{}-{}-{}-{}", c.rank, c.mask, c.every, c.lr);
         let full = cached(dir, &name, || {
@@ -771,6 +775,7 @@ mod tests {
             online: vec![OnlineCfg { rank: 2, mask: 7, every: 4, lr: 3e-3 }],
             hybrid: vec![OnlineCfg { rank: 2, mask: 4, every: 8, lr: 1e-3 }, OnlineCfg { rank: 3, mask: 7, every: 8, lr: 1e-3 }],
             rate: 1.0,
+            hybrid_fit: Some((1e-2, 0.5)),
             qat: 0,
             verbose: false,
             cache: None,
@@ -835,7 +840,7 @@ mod tests {
     fn checksum_detects_corruption() {
         let base = small_base();
         let data: Vec<u8> = b"the quick brown fox jumps over the lazy dog. ".repeat(40);
-        let o = EncOpts { ranks: vec![0], masks: vec![], qbits: vec![], epochs: 1, batch: 64, lr: 5e-3, l1: 0.0, seed: 0, online: vec![], hybrid: vec![], rate: 0.0, qat: 0, verbose: false, cache: None };
+        let o = EncOpts { ranks: vec![0], masks: vec![], qbits: vec![], epochs: 1, batch: 64, lr: 5e-3, l1: 0.0, seed: 0, online: vec![], hybrid: vec![], hybrid_fit: None, rate: 0.0, qat: 0, verbose: false, cache: None };
         let mut c = compress(&base, &data, &o);
         assert_eq!(decompress(&base, &c).unwrap(), data);
         c[4] ^= 1; // stored CRC no longer matches the (correctly decoded) data

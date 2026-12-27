@@ -18,7 +18,7 @@ const USAGE: &str = "usage:
       --online adds candidates whose adapter is learned while coding (not transmitted), e.g. --online 1:7:0.003:4
       ranks: LoRA ranks to try (0 = base model only); masks: bitmask of adapted layers (1=W1, 2=W2, 4=Wo)
       --hybrid rank:mask:lr:every,... adds candidates that send an adapter and keep adapting it while coding
-      --rate W adds the cost of sending the adapter to its fit (0 = off); --qat B makes the fit aware of B-bit quantization
+      --rate W adds the cost of sending the adapter to its fit (0 = off), --hybrid-fit lr:rate fits the hybrid's adapters separately; --qat B makes the fit aware of B-bit quantization
   lorapack study      <file> --base base.ncb [options of compress]
       one TSV line: size of the best candidate of each kind (base, sent, online, hybrid), each decoded and compared
       --cache dir keeps finished fits and candidates, so that an interrupted run resumes
@@ -170,6 +170,11 @@ fn enc_opts(o: &HashMap<String, String>, defaults: (&str, &str, usize), verbose:
         online: parse_online(o.get("online").map_or("", |s| s.as_str()))?,
         hybrid: parse_online(o.get("hybrid").map_or("", |s| s.as_str()))?,
         rate: get(o, "rate", 0.0),
+        hybrid_fit: match o.get("hybrid-fit") {
+            None => None,
+            Some(v) => Some(v.split_once(':').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))
+                .ok_or_else(|| format!("--hybrid-fit expects lr:rate, got '{v}'"))?),
+        },
         qat: get(o, "qat", 0),
         verbose,
         cache: o.get("cache").map(std::path::PathBuf::from),

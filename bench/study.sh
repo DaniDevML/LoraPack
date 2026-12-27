@@ -1,6 +1,7 @@
 #!/bin/bash
 # Run `lorapack study` on many files side by side, one core each. Restartable: a file whose row exists is skipped,
-# so the PC can be shut down and the same command run again.
+# so the PC can be shut down and the same command run again. A file that was interrupted keeps its finished fits and
+# candidates in <rows-dir>/<suite>__<file>.cache and resumes from them; the directory belongs to one set of options.
 #
 #   bench/study.sh <rows-dir> <jobs> <file-list> <study options...>
 #
@@ -20,8 +21,10 @@ one() {
   n=$(wc -c < "$f" | tr -d ' ')
   batch=256; [ "$n" -lt 200000 ] && batch=128
   # shellcheck disable=SC2086
-  row=$("$LORAPACK" study "$f" --base "$BASE" --batch "$batch" $OPTS) || { echo "FAILED: $key" >&2; return 1; }
+  row=$("$LORAPACK" study "$f" --base "$BASE" --batch "$batch" --cache "$ROWS/$key.cache" $OPTS) \
+    || { echo "FAILED: $key" >&2; return 1; }
   printf '%s\t%s\n' "$(basename "$(dirname "$f")")" "$row" > "$ROWS/$key.tmp" && mv "$ROWS/$key.tmp" "$ROWS/$key.row"
+  rm -rf "$ROWS/$key.cache"
   echo "$key done"
 }
 export -f one

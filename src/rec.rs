@@ -729,6 +729,7 @@ mod tests {
             online: vec![OnlineCfg { rank: 2, mask: 7, every: 4, lr: 3e-3 }],
             hybrid: vec![OnlineCfg { rank: 2, mask: 7, every: 8, lr: 1e-3 }],
             rate: 1.0,
+            hybrid_fit: None,
             qat: 0,
             verbose: false,
             cache: None,
