@@ -10,7 +10,8 @@
 //!
 //! Predictor features (`*.feats`, `*.tmp`) and document indexes (`*.docs`) inside a shard directory are not data and are skipped.
 //! Prints one line per eval file: path, number of windows, percentage of windows also present in the reference
-//! data (exact 32-byte matches, 64-bit rolling hash), and the same per suite (parent directory) at the end.
+//! data (exact 32-byte matches, 64-bit rolling hash), and percentage of the bytes in matching stretches of 256
+//! bytes or more; the first percentage is repeated per suite (parent directory) at the end.
 
 use std::collections::HashSet;
 use std::hash::{BuildHasherDefault, Hasher};
@@ -209,11 +210,35 @@ fn main() {
     let mut suites: Vec<(String, usize, usize)> = vec![];
     for (p, d) in evals.iter().zip(&data) {
         let (mut n, mut m) = (0usize, 0usize);
+        // bytes in runs of matching windows that span at least MIN_CUT bytes (near-constant windows do not count, as
+        // in --drop); the windows of a run may come from different places in the reference data
+        let (mut long, mut run, mut changes, mut i) = (0usize, 0usize, 0usize, 0usize);
+        for j in 1..W.min(d.len()) {
+            changes += (d[j] != d[j - 1]) as usize;
+        }
+        let mut close = |run: usize| {
+            if run > 0 && run + W - 1 >= MIN_CUT {
+                long += run + W - 1;
+            }
+        };
         windows(d, |h| {
+            let found = hit.contains(&h);
             n += 1;
-            m += hit.contains(&h) as usize;
+            m += found as usize;
+            if found && changes >= 4 {
+                run += 1;
+            } else {
+                close(run);
+                run = 0;
+            }
+            if i + W < d.len() {
+                changes += (d[i + W] != d[i + W - 1]) as usize;
+                changes -= (d[i + 1] != d[i]) as usize;
+            }
+            i += 1;
         });
-        println!("{}\t{}\t{:.2}%", p.display(), n, 100.0 * m as f64 / n.max(1) as f64);
+        close(run);
+        println!("{}\t{}\t{:.2}%\t{:.2}%", p.display(), n, 100.0 * m as f64 / n.max(1) as f64, 100.0 * long as f64 / d.len().max(1) as f64);
         let s = p.parent().and_then(|x| x.file_name()).unwrap().to_string_lossy().into_owned();
         match suites.iter_mut().find(|x| x.0 == s) {
             Some(x) => {

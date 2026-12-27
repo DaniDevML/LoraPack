@@ -7,6 +7,7 @@
 //! integers, and the adaptable part is that channel mix and the output layer. Nothing after them feeds the recurrent
 //! state, so an adapter there needs no back-propagation through time.
 
+use crate::ckpt::{Ckpt, Snapshot};
 use crate::model::{backward_from_forward, forward, make_tokens, Base, Lora, Scratch};
 use crate::pred::{Predictors, NP};
 
@@ -14,7 +15,7 @@ pub trait Net: Sync {
     /// element of the per-byte record
     type Elem: Copy + Default + Send + Sync;
     /// state of the fixed part while a file is read from start to end
-    type Trunk;
+    type Trunk: Snapshot;
     /// buffers of the adaptable part
     type Work;
 
@@ -36,8 +37,10 @@ pub trait Net: Sync {
     fn backward(&self, lora: &Lora, rec: &[Self::Elem], target: usize, w: &mut Self::Work, g: &mut [f32]) -> f32;
     /// the whole output file of the model without adapters
     fn base_file(&self, data: &[u8], recs: &[Self::Elem]) -> Vec<u8>;
-    /// decodes the container modes that only this model writes
-    fn decode_base_file(&self, _file: &[u8]) -> Result<Vec<u8>, String> {
+    /// `base_file` of a long file, with checkpoints and without records; None if the checkpoint stopped the run
+    fn base_file_ck(&self, data: &[u8], ck: &mut Ckpt) -> Option<Vec<u8>>;
+    /// decodes the container modes that only this model writes; None if the checkpoint stopped the run
+    fn decode_base_file(&self, _file: &[u8], _ck: Option<&mut Ckpt>) -> Result<Option<Vec<u8>>, String> {
         Err("unknown mode".into())
     }
 }
@@ -92,5 +95,9 @@ impl Net for Base {
     fn base_file(&self, data: &[u8], recs: &[u16]) -> Vec<u8> {
         let payload = crate::codec::encode_stream(self, crate::codec::Adapt::None, data, Some(recs));
         crate::codec::pack(Base::fingerprint(self), data, None, &payload)
+    }
+    fn base_file_ck(&self, data: &[u8], ck: &mut Ckpt) -> Option<Vec<u8>> {
+        let payload = crate::codec::encode_stream_ck(self, crate::codec::Adapt::None, data, None, Some(ck))?;
+        Some(crate::codec::pack(Base::fingerprint(self), data, None, &payload))
     }
 }

@@ -19,11 +19,12 @@
 //! activations; everything before it stays integer. Nothing after it feeds the recurrent state, so fitting an adapter
 //! needs no back-propagation through time. Without adapters the file is coded by the integer coder alone.
 
+use crate::ckpt::{Ckpt, Reader, Snapshot};
 use crate::math::{matvec_acc, softmax, sparse_acc};
 use crate::model::{lora_bwd, lora_fwd, Lora};
 use crate::net::Net;
 use crate::pred::{unpack, Predictors, NB, NONE, NP};
-use crate::q8::{compress_q8, context, decompress_q8, IntModel};
+use crate::q8::{compress_q8, context, decompress_q8_ck, encode_block_ck, pack_q8, IntModel};
 
 pub const MAGIC: &[u8; 4] = b"NCR1";
 const VOCAB: usize = 257;
@@ -436,6 +437,29 @@ impl Rec {
     }
 }
 
+/// The recurrent state; the other buffers are recomputed for every byte.
+impl Snapshot for RecState {
+    fn save(&self, out: &mut Vec<u8>) {
+        self.g.save(out);
+        self.h.save(out);
+    }
+    fn load(&mut self, r: &mut Reader) {
+        self.g.load(r);
+        self.h.load(r);
+    }
+}
+
+impl Snapshot for RecTrunk {
+    fn save(&self, out: &mut Vec<u8>) {
+        self.state.save(out);
+        self.preds.save(out);
+    }
+    fn load(&mut self, r: &mut Reader) {
+        self.state.load(r);
+        self.preds.load(r);
+    }
+}
+
 /// Fixed part of a file being coded with adapters.
 pub struct RecTrunk {
     state: RecState,
@@ -582,8 +606,14 @@ impl Net for Rec {
     fn base_file(&self, data: &[u8], _recs: &[i32]) -> Vec<u8> {
         compress_q8(self, data, 1, 1)
     }
-    fn decode_base_file(&self, file: &[u8]) -> Result<Vec<u8>, String> {
-        decompress_q8(self, file, 1)
+    fn base_file_ck(&self, data: &[u8], ck: &mut Ckpt) -> Option<Vec<u8>> {
+        if data.is_empty() {
+            return Some(compress_q8(self, data, 1, 1));
+        }
+        encode_block_ck(self, data, Some(ck)).map(|p| pack_q8(self, data, &[p]))
+    }
+    fn decode_base_file(&self, file: &[u8], ck: Option<&mut Ckpt>) -> Result<Option<Vec<u8>>, String> {
+        decompress_q8_ck(self, file, 1, ck)
     }
 }
 
@@ -598,7 +628,8 @@ pub fn is_rec_file(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::codec::{candidates, decompress, Arm, EncOpts, OnlineCfg};
+    use crate::codec::{candidates, decompress, decompress_ck, one_arm_ck, Arm, EncOpts, OnlineCfg};
+    use crate::q8::decompress_q8;
 
     #[test]
     fn roundtrip_with_state() {
@@ -708,6 +739,33 @@ mod tests {
         }
         for c in &all {
             assert_eq!(decompress(&m, &c.bytes).unwrap(), data, "{}", c.what);
+        }
+    }
+
+    /// A run stopped in the middle and started again from its checkpoint gives the bytes of an uninterrupted run.
+    #[test]
+    fn resumed_runs_match_uninterrupted_ones() {
+        let m = Rec::test_model(4, 4, 40, 72, 2, 9);
+        let mut data = Vec::new();
+        for i in 0..90 {
+            data.extend_from_slice(format!("line {} of the test\n", i % 7).as_bytes());
+        }
+        let path = std::env::temp_dir().join(format!("lorapack-ckpt-test-{}", std::process::id()));
+        for online in [None, Some(OnlineCfg { rank: 2, mask: 7, every: 8, lr: 1e-2 })] {
+            let ck = |what: &str, input: &[u8]| Ckpt::new(path.clone(), 3600, what, input);
+            let whole = one_arm_ck(&m, &data, online, &mut ck("enc", &data)).unwrap();
+            let mut first = ck("enc", &data);
+            first.stop_at = Some(700);
+            assert!(one_arm_ck(&m, &data, online, &mut first).is_none());
+            assert!(path.exists());
+            assert_eq!(one_arm_ck(&m, &data, online, &mut ck("enc", &data)).unwrap(), whole);
+            let mut first = ck("dec", &whole);
+            first.stop_at = Some(700);
+            assert!(decompress_ck(&m, &whole, Some(&mut first)).unwrap().is_none());
+            assert!(path.exists());
+            assert_eq!(decompress_ck(&m, &whole, Some(&mut ck("dec", &whole))).unwrap().unwrap(), data);
+            assert_eq!(decompress(&m, &whole).unwrap(), data);
+            std::fs::remove_file(&path).unwrap();
         }
     }
 

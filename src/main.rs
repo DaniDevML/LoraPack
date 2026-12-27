@@ -1,3 +1,4 @@
+use lorapack::ckpt::Ckpt;
 use lorapack::codec::*;
 use lorapack::gru::*;
 use lorapack::q8::*;
@@ -21,6 +22,8 @@ const USAGE: &str = "usage:
   lorapack study      <file> --base base.ncb [options of compress]
       one TSV line: size of the best candidate of each kind (base, sent, online, hybrid), each decoded and compared
       --cache dir keeps finished fits and candidates, so that an interrupted run resumes
+  compress and decompress of a long file take --checkpoint <file> [--checkpoint-every seconds, 600]: the run writes its
+      state there and resumes from it (compress: with --ranks 0, or --ranks \"\" and one --online setting)
   lorapack decompress <in> <out> --base base.ncb
   the --base file selects the model family (detected from its header):
       MLP (NCB1, default)  the shared base of the paper, all of the above
@@ -176,7 +179,22 @@ fn enc_opts(o: &HashMap<String, String>, defaults: (&str, &str, usize), verbose:
 /// compress / decompress with per-file adaptation.
 fn code_adapted<N: Net>(net: &N, cmd: &str, input: &[u8], out_path: &str, o: &HashMap<String, String>) -> Result<(), String> {
     let t0 = Instant::now();
-    let out = if cmd == "compress" {
+    // --checkpoint <file>: a single long run (the base model alone or one online setting) that can be interrupted
+    let mut ck = o.get("checkpoint").map(|p| {
+        let what = format!("{cmd} {:08x} {:?} {:?}", net.fingerprint(), o.get("ranks"), o.get("online"));
+        Ckpt::new(p.into(), get(o, "checkpoint-every", 600), &what, input)
+    });
+    let out = if let (Some(ck), "compress") = (ck.as_mut(), cmd) {
+        let eo = enc_opts(o, ("0", "4,6,8", 30), false)?;
+        let online = match (eo.ranks.as_slice(), eo.online.as_slice(), eo.hybrid.as_slice()) {
+            ([0], [], []) => None,
+            ([], [c], []) => Some(*c),
+            _ => return Err("--checkpoint takes --ranks 0, or --ranks \"\" with one --online setting".into()),
+        };
+        let c = one_arm_ck(net, input, online, ck).expect("nothing stops the run");
+        eprintln!("{} -> {} bytes in {:.1}s", input.len(), c.len(), t0.elapsed().as_secs_f32());
+        c
+    } else if cmd == "compress" {
         let c = compress(net, input, &enc_opts(o, ("0,2,4", "4,6,8", 30), true)?);
         eprintln!(
             "{} -> {} bytes ({:.3} bits/byte, ratio {:.2}x) in {:.1}s",
@@ -188,12 +206,16 @@ fn code_adapted<N: Net>(net: &N, cmd: &str, input: &[u8], out_path: &str, o: &Ha
         );
         c
     } else {
-        let d = decompress(net, input)?;
+        let d = decompress_ck(net, input, ck.as_mut())?.expect("nothing stops the run");
         let s = t0.elapsed().as_secs_f32();
         eprintln!("{} -> {} bytes in {:.2}s ({:.0} KB/s)", input.len(), d.len(), s, d.len() as f32 / 1024.0 / s.max(1e-6));
         d
     };
-    std::fs::write(out_path, out).map_err(|e| e.to_string())
+    std::fs::write(out_path, out).map_err(|e| e.to_string())?;
+    if let Some(ck) = ck {
+        ck.finish();
+    }
+    Ok(())
 }
 
 /// One TSV line: the size of the best candidate of each kind, each decoded and compared.
@@ -443,9 +465,9 @@ fn run() -> Result<(), String> {
                 let m = Rec::load(bpath)?;
                 // the adapter modes (2-4) when asked for or found in the file; otherwise the integer coder
                 let adapt = if cmd == "compress" {
-                    ["ranks", "online", "hybrid"].iter().any(|k| o.contains_key(*k))
+                    ["ranks", "online", "hybrid", "checkpoint"].iter().any(|k| o.contains_key(*k))
                 } else {
-                    matches!(input.get(3), Some(2..=4))
+                    matches!(input.get(3), Some(2..=4)) || o.contains_key("checkpoint")
                 };
                 if !adapt {
                     return code_int(&m, cmd, &input, &pos[2], &o);

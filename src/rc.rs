@@ -1,5 +1,7 @@
 //! 64-bit carry-propagating range coder (LZMA style) + a small adaptive model.
 
+use crate::ckpt::{Reader, Snapshot};
+
 pub struct Encoder {
     low: u128,
     range: u64,
@@ -143,6 +145,39 @@ impl Adaptive {
         d.consume(cum, self.f[s]);
         self.bump(s);
         s
+    }
+}
+
+impl Snapshot for Encoder {
+    fn save(&self, out: &mut Vec<u8>) {
+        self.low.save(out);
+        self.range.save(out);
+        self.cache.save(out);
+        self.cache_size.save(out);
+        self.out.save(out);
+    }
+    fn load(&mut self, r: &mut Reader) {
+        self.low.load(r);
+        self.range.load(r);
+        self.cache.load(r);
+        self.cache_size.load(r);
+        self.out.load(r);
+    }
+}
+
+/// The position in the payload, not the payload itself.
+impl Snapshot for Decoder<'_> {
+    fn save(&self, out: &mut Vec<u8>) {
+        self.code.save(out);
+        self.range.save(out);
+        self.pos.save(out);
+        self.r.save(out);
+    }
+    fn load(&mut self, r: &mut Reader) {
+        self.code.load(r);
+        self.range.load(r);
+        self.pos.load(r);
+        self.r.load(r);
     }
 }
 

@@ -12,6 +12,7 @@
 //!           starting point of online adaptation ("hybrid")
 //! The decoder recomputes the CRC-32 of its output and refuses a mismatch.
 
+use crate::ckpt::{Ckpt, Reader, Snapshot};
 use crate::model::{cum_freqs, Lora, TOT};
 use crate::net::{records, Net};
 use crate::rc::*;
@@ -190,6 +191,19 @@ impl Escape {
     }
 }
 
+impl Snapshot for Escape {
+    fn save(&self, out: &mut Vec<u8>) {
+        self.counts.iter().for_each(|v| v.save(out));
+        self.n.save(out);
+        self.wm.save(out);
+    }
+    fn load(&mut self, r: &mut Reader) {
+        self.counts.iter_mut().for_each(|v| v.load(r));
+        self.n.load(r);
+        self.wm.load(r);
+    }
+}
+
 // ------------------------------------------------------------------------------------------------
 // Online adaptation: the adapter is learned while coding and never transmitted.
 
@@ -257,6 +271,30 @@ impl Online {
     }
 }
 
+/// The adapter as learned so far and Adam's moments; nothing without online adaptation.
+impl Snapshot for Option<Online> {
+    fn save(&self, out: &mut Vec<u8>) {
+        if let Some(o) = self {
+            for v in [&o.lora.p, &o.g, &o.m, &o.v] {
+                v.save(out);
+            }
+            o.pend.save(out);
+            o.b1t.save(out);
+            o.b2t.save(out);
+        }
+    }
+    fn load(&mut self, r: &mut Reader) {
+        if let Some(o) = self {
+            for v in [&mut o.lora.p, &mut o.g, &mut o.m, &mut o.v] {
+                v.load(r);
+            }
+            o.pend.load(r);
+            o.b1t.load(r);
+            o.b2t.load(r);
+        }
+    }
+}
+
 /// How the model is adapted to the file while coding.
 pub enum Adapt<'a> {
     None,
@@ -306,6 +344,12 @@ fn revive(dims: [(usize, usize); 3], sent: &Lora) -> Lora {
 /// Range-codes `data` with the network adapted as `ad` says. `recs` holds the records of `net::records(net, data)`
 /// if they are at hand; without them the fixed part of the network is run as the file is coded.
 pub fn encode_stream<N: Net>(net: &N, ad: Adapt, data: &[u8], recs: Option<&[N::Elem]>) -> Vec<u8> {
+    encode_stream_ck(net, ad, data, recs, None).expect("only a checkpoint can stop a run")
+}
+
+/// `encode_stream` with checkpoints, for a run without records; None if the checkpoint stopped it.
+pub fn encode_stream_ck<N: Net>(net: &N, ad: Adapt, data: &[u8], recs: Option<&[N::Elem]>, mut ck: Option<&mut Ckpt>) -> Option<Vec<u8>> {
+    assert!(ck.is_none() || recs.is_none(), "checkpoints are for runs without records");
     let mut w = net.work(rank_of(&ad));
     let width = net.rec_len();
     let mut live = recs.is_none().then(|| (net.trunk(data.len()), vec![N::Elem::default(); width]));
@@ -314,7 +358,11 @@ pub fn encode_stream<N: Net>(net: &N, ad: Adapt, data: &[u8], recs: Option<&[N::
     let mut online = online_of(net, &ad);
     let fixed = if let Adapt::Fixed(l) = &ad { Some(*l) } else { None };
     let mut e = Encoder::new();
-    for t in 0..data.len() {
+    let start = match (&ck, &mut live) {
+        (Some(c), Some((tr, _))) => c.resume(&mut [tr, &mut esc, &mut online, &mut e]),
+        _ => 0,
+    };
+    for t in start..data.len() {
         let rec: &[N::Elem] = match (&mut live, recs) {
             (Some((tr, buf)), _) => {
                 net.step(tr, &data[..t], buf);
@@ -333,12 +381,20 @@ pub fn encode_stream<N: Net>(net: &N, ad: Adapt, data: &[u8], recs: Option<&[N::
         }
         if let Some((tr, _)) = &mut live {
             net.push(tr, &data[..t + 1]);
+            if ck.as_mut().is_some_and(|c| c.tick(t + 1, &[tr, &esc, &online, &e])) {
+                return None;
+            }
         }
     }
-    e.finish()
+    Some(e.finish())
 }
 
 pub fn decode_stream<N: Net>(net: &N, ad: Adapt, payload: &[u8], n: usize) -> Vec<u8> {
+    decode_stream_ck(net, ad, payload, n, None).expect("only a checkpoint can stop a run")
+}
+
+/// `decode_stream` with checkpoints; None if the checkpoint stopped the run.
+pub fn decode_stream_ck<N: Net>(net: &N, ad: Adapt, payload: &[u8], n: usize, mut ck: Option<&mut Ckpt>) -> Option<Vec<u8>> {
     let mut w = net.work(rank_of(&ad));
     let mut tr = net.trunk(n);
     let mut rec = vec![N::Elem::default(); net.rec_len()];
@@ -348,7 +404,8 @@ pub fn decode_stream<N: Net>(net: &N, ad: Adapt, payload: &[u8], n: usize) -> Ve
     let fixed = if let Adapt::Fixed(l) = &ad { Some(*l) } else { None };
     let mut out: Vec<u8> = Vec::with_capacity(n);
     let mut d = Decoder::new(payload);
-    for _ in 0..n {
+    let start = ck.as_ref().map_or(0, |c| c.resume(&mut [&mut tr, &mut esc, &mut online, &mut d, &mut out]));
+    for t in start..n {
         net.step(&mut tr, &out, &mut rec);
         let tin = cum_freqs(net.forward(online.as_ref().map(|o| &o.lora).or(fixed), &rec, &mut w), &mut cum);
         let total = esc.mix(&cum, tin, &mut mixed);
@@ -361,8 +418,25 @@ pub fn decode_stream<N: Net>(net: &N, ad: Adapt, payload: &[u8], n: usize) -> Ve
         }
         out.push(sym as u8);
         net.push(&mut tr, &out);
+        if ck.as_mut().is_some_and(|c| c.tick(t + 1, &[&tr, &esc, &online, &d, &out])) {
+            return None;
+        }
     }
-    out
+    Some(out)
+}
+
+/// The output of a single arm for a long file, with checkpoints: the base model alone (`online` = None) or online
+/// adaptation with one configuration. Raw storage if that is smaller. None if the checkpoint stopped the run.
+pub fn one_arm_ck<N: Net>(net: &N, data: &[u8], online: Option<OnlineCfg>, ck: &mut Ckpt) -> Option<Vec<u8>> {
+    let full = match online {
+        None => net.base_file_ck(data, ck)?,
+        Some(c) => {
+            let p = encode_stream_ck(net, Adapt::Online(c), data, None, Some(ck))?;
+            pack_online(net.fingerprint(), data, &c, &p)
+        }
+    };
+    let raw = pack_raw(data);
+    Some(if raw.len() <= full.len() { raw } else { full })
 }
 
 fn header(mode: u8, crc: u32, fingerprint: u32, n: usize) -> Vec<u8> {
@@ -582,13 +656,18 @@ pub fn compress<N: Net>(net: &N, data: &[u8], o: &EncOpts) -> Vec<u8> {
 }
 
 pub fn decompress<N: Net>(net: &N, b: &[u8]) -> Result<Vec<u8>, String> {
+    decompress_ck(net, b, None).map(|d| d.expect("only a checkpoint can stop a run"))
+}
+
+/// `decompress` with checkpoints; None if the checkpoint stopped the run.
+pub fn decompress_ck<N: Net>(net: &N, b: &[u8], mut ck: Option<&mut Ckpt>) -> Result<Option<Vec<u8>>, String> {
     if b.len() < 8 || &b[..3] != b"NCz" {
         return Err("not an NCz file".into());
     }
     let mode = b[3];
     let crc = u32::from_le_bytes(b[4..8].try_into().unwrap());
     let out = match mode {
-        0 => b[8..].to_vec(),
+        0 => Some(b[8..].to_vec()),
         2..=4 => {
             let mut pos = 8;
             let fp = u32::from_le_bytes(b.get(pos..pos + 4).ok_or("truncated")?.try_into().unwrap());
@@ -603,7 +682,7 @@ pub fn decompress<N: Net>(net: &N, b: &[u8]) -> Result<Vec<u8>, String> {
                 if c.rank == 0 || c.rank > 64 || c.every == 0 {
                     return Err("bad online parameters".into());
                 }
-                decode_stream(net, Adapt::Online(c), &b[pos + 7..], n)
+                decode_stream_ck(net, Adapt::Online(c), &b[pos + 7..], n, ck.take())
             } else {
                 let rank = *b.get(pos).ok_or("truncated")? as usize;
                 let qbits = *b.get(pos + 1).ok_or("truncated")?;
@@ -637,20 +716,21 @@ pub fn decompress<N: Net>(net: &N, b: &[u8]) -> Result<Vec<u8>, String> {
                     if c.every == 0 {
                         return Err("bad online parameters".into());
                     }
-                    decode_stream(net, Adapt::Hybrid(l, c), &b[pos + 5..], n)
+                    decode_stream_ck(net, Adapt::Hybrid(l, c), &b[pos + 5..], n, ck.take())
                 } else {
                     let ad = lora.as_ref().map_or(Adapt::None, Adapt::Fixed);
-                    decode_stream(net, ad, &b[pos..], n)
+                    decode_stream_ck(net, ad, &b[pos..], n, ck.take())
                 }
             }
         }
         1 => return Err("file uses the old format (version 1); recompress it".into()),
-        _ => net.decode_base_file(b)?,
+        _ => net.decode_base_file(b, ck.take())?,
     };
+    let Some(out) = out else { return Ok(None) };
     if crc32(&out) != crc {
         return Err("checksum mismatch: the decoded data is not the original (corrupt file or different machine arithmetic)".into());
     }
-    Ok(out)
+    Ok(Some(out))
 }
 
 #[cfg(test)]

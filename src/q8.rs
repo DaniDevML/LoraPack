@@ -10,6 +10,7 @@
 //! Probabilities: w[c] = EXP[max_logit - lg[c]] (table in the model file, 0 beyond its end), freq[c] = 1 + w[c] * (2^22 - 256) / sum(w).
 //! All products are formed in i64, shifts are arithmetic.
 
+use crate::ckpt::{Ckpt, Reader, Snapshot};
 use crate::codec::{crc32, get_varint, put_varint};
 use crate::pred::{precompute, unpack, Predictors, NB, NONE, NP};
 use crate::rc::{Decoder, Encoder};
@@ -94,7 +95,7 @@ pub fn requant(z: i32, m: i32) -> i32 {
 /// A network computed with integers only: the block coder below works with any of them.
 pub trait IntModel: Sync {
     /// Buffers and, for a recurrent network, the state; a fresh one starts every block.
-    type State;
+    type State: Snapshot;
     fn state(&self) -> Self::State;
     /// Number of context bytes passed to `logits`.
     fn context_len(&self) -> usize;
@@ -377,6 +378,25 @@ impl Escape {
     }
 }
 
+impl Snapshot for Escape {
+    fn save(&self, out: &mut Vec<u8>) {
+        self.counts.iter().for_each(|v| v.save(out));
+        self.n.save(out);
+        self.wm.save(out);
+    }
+    fn load(&mut self, r: &mut Reader) {
+        self.counts.iter_mut().for_each(|v| v.load(r));
+        self.n.load(r);
+        self.wm.load(r);
+    }
+}
+
+/// Nothing carries over from byte to byte.
+impl Snapshot for Q8Scratch {
+    fn save(&self, _out: &mut Vec<u8>) {}
+    fn load(&mut self, _r: &mut Reader) {}
+}
+
 pub struct Q8Scratch {
     z: Vec<i32>,
     h1: Vec<u8>,
@@ -399,6 +419,11 @@ pub(crate) fn context(data: &[u8], t: usize, k: usize, out: &mut [u16]) {
 
 /// Code one block (independent predictors, no state shared with other blocks).
 pub fn encode_block<M: IntModel>(m: &M, data: &[u8]) -> Vec<u8> {
+    encode_block_ck(m, data, None).expect("only a checkpoint can stop a run")
+}
+
+/// `encode_block` with checkpoints; None if the checkpoint stopped the run.
+pub fn encode_block_ck<M: IntModel>(m: &M, data: &[u8], mut ck: Option<&mut Ckpt>) -> Option<Vec<u8>> {
     let mut s = m.state();
     let mut ctx = vec![0u16; m.context_len()];
     let mut feats = [0u16; NP];
@@ -406,7 +431,8 @@ pub fn encode_block<M: IntModel>(m: &M, data: &[u8]) -> Vec<u8> {
     let (mut cum, mut cum2) = ([0u32; 257], [0u32; 257]);
     let mut esc = Escape::new();
     let mut e = Encoder::new();
-    for t in 0..data.len() {
+    let start = ck.as_ref().map_or(0, |c| c.resume(&mut [&mut s, &mut pr, &mut esc, &mut e]));
+    for t in start..data.len() {
         pr.predict(&data[..t], &mut feats);
         context(data, t, m.context_len(), &mut ctx);
         let total = cum_freqs(m.exp_table(), m.logits(&mut s, &ctx, &feats), &mut cum);
@@ -415,11 +441,19 @@ pub fn encode_block<M: IntModel>(m: &M, data: &[u8]) -> Vec<u8> {
         e.encode(cum2[b], cum2[b + 1] - cum2[b], total2);
         esc.update(b, &cum, total);
         pr.update(&data[..t + 1]);
+        if ck.as_mut().is_some_and(|c| c.tick(t + 1, &[&s, &pr, &esc, &e])) {
+            return None;
+        }
     }
-    e.finish()
+    Some(e.finish())
 }
 
 pub fn decode_block<M: IntModel>(m: &M, payload: &[u8], n: usize) -> Vec<u8> {
+    decode_block_ck(m, payload, n, None).expect("only a checkpoint can stop a run")
+}
+
+/// `decode_block` with checkpoints; None if the checkpoint stopped the run.
+pub fn decode_block_ck<M: IntModel>(m: &M, payload: &[u8], n: usize, mut ck: Option<&mut Ckpt>) -> Option<Vec<u8>> {
     let mut s = m.state();
     let mut ctx = vec![0u16; m.context_len()];
     let mut feats = [0u16; NP];
@@ -428,7 +462,8 @@ pub fn decode_block<M: IntModel>(m: &M, payload: &[u8], n: usize) -> Vec<u8> {
     let mut esc = Escape::new();
     let mut out: Vec<u8> = Vec::with_capacity(n);
     let mut d = Decoder::new(payload);
-    for t in 0..n {
+    let start = ck.as_ref().map_or(0, |c| c.resume(&mut [&mut s, &mut pr, &mut esc, &mut d, &mut out]));
+    for t in start..n {
         pr.predict(&out, &mut feats);
         context(&out, t, m.context_len(), &mut ctx);
         let total = cum_freqs(m.exp_table(), m.logits(&mut s, &ctx, &feats), &mut cum);
@@ -439,8 +474,11 @@ pub fn decode_block<M: IntModel>(m: &M, payload: &[u8], n: usize) -> Vec<u8> {
         esc.update(sym, &cum, total);
         out.push(sym as u8);
         pr.update(&out);
+        if ck.as_mut().is_some_and(|c| c.tick(t + 1, &[&s, &pr, &esc, &d, &out])) {
+            return None;
+        }
     }
-    out
+    Some(out)
 }
 
 fn block_bounds(n: usize, nblocks: usize) -> Vec<(usize, usize)> {
@@ -508,6 +546,11 @@ pub fn pack_q8<M: IntModel>(m: &M, data: &[u8], payloads: &[Vec<u8>]) -> Vec<u8>
 }
 
 pub fn decompress_q8<M: IntModel>(m: &M, b: &[u8], threads: usize) -> Result<Vec<u8>, String> {
+    decompress_q8_ck(m, b, threads, None).map(|d| d.expect("only a checkpoint can stop a run"))
+}
+
+/// `decompress_q8`; a file of one block is decoded with checkpoints if `ck` is given. None if that stopped the run.
+pub fn decompress_q8_ck<M: IntModel>(m: &M, b: &[u8], threads: usize, mut ck: Option<&mut Ckpt>) -> Result<Option<Vec<u8>>, String> {
     if b.len() < 8 || &b[..3] != b"NCz" {
         return Err("not an NCz file".into());
     }
@@ -539,15 +582,22 @@ pub fn decompress_q8<M: IntModel>(m: &M, b: &[u8], threads: usize) -> Result<Vec
             if bounds.len() != nb {
                 return Err("bad block count".into());
             }
-            let parts = par_blocks(nb, threads, |i| decode_block(m, &b[starts[i]..starts[i] + lens[i]], bounds[i].1 - bounds[i].0));
-            parts.concat()
+            if nb == 1 && ck.is_some() {
+                match decode_block_ck(m, &b[starts[0]..starts[0] + lens[0]], n, ck.take()) {
+                    Some(out) => out,
+                    None => return Ok(None),
+                }
+            } else {
+                let parts = par_blocks(nb, threads, |i| decode_block(m, &b[starts[i]..starts[i] + lens[i]], bounds[i].1 - bounds[i].0));
+                parts.concat()
+            }
         }
         _ => return Err("not an integer-model file".into()),
     };
     if crc32(&out) != crc {
         return Err("checksum mismatch: the decoded data is not the original".into());
     }
-    Ok(out)
+    Ok(Some(out))
 }
 
 /// Ideal code length (bits) of each file under the integer model, single block; parallel over files.

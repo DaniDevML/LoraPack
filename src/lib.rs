@@ -1,3 +1,4 @@
+pub mod ckpt;
 pub mod codec;
 pub mod gru;
 pub mod math;

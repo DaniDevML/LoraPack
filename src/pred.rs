@@ -9,6 +9,8 @@
 //! "last byte seen in this context" and how many times in a row it repeated.
 //! The last predictor is a long-range match model (LZ77-like pointer).
 
+use crate::ckpt::{Reader, Snapshot};
+
 pub const ORDERS: [usize; 8] = [1, 2, 3, 4, 5, 6, 8, 12];
 const N_ORD: usize = ORDERS.len();
 // extra context kinds after the orders
@@ -195,6 +197,29 @@ pub fn precompute(data: &[u8]) -> Vec<u16> {
         p.update(&data[..t + 1]);
     }
     out
+}
+
+impl Snapshot for Predictors {
+    fn save(&self, out: &mut Vec<u8>) {
+        self.tables.save(out);
+        self.mt.save(out);
+        self.cur.iter().for_each(|v| v.save(out));
+        for v in [self.ptr, self.len, self.line_start, self.prev_start] {
+            v.save(out);
+        }
+        self.wh.save(out);
+        self.pwh.save(out);
+    }
+    fn load(&mut self, r: &mut Reader) {
+        self.tables.load(r);
+        self.mt.load(r);
+        self.cur.iter_mut().for_each(|v| v.load(r));
+        for v in [&mut self.ptr, &mut self.len, &mut self.line_start, &mut self.prev_start] {
+            v.load(r);
+        }
+        self.wh.load(r);
+        self.pwh.load(r);
+    }
 }
 
 #[cfg(test)]
